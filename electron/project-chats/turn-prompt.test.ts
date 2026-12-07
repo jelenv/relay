@@ -132,3 +132,33 @@ it("numbers browser comments after the screenshots of missed messages, which go 
     turnPrompt({ ...input, question: "/review", command: true }).prompt,
   ).toBe("/review");
 });
+
+it("neutralizes slash commands in quoted history and handoff notes for Antigravity without touching paths or the request", () => {
+  const line =
+    "Goals /goal Swarms /swarm Agent teams /teamwork and /src/app.ts";
+  const base = setup([message("ask", "/plan start"), message("reply", line)]);
+  delete base.chat.fromTerminal;
+  const note: ChatMessage = {
+    ...message("handoff", "Earlier turn mentioned /goal and /src/index.ts"),
+    role: "assistant",
+    provider: "claude",
+  };
+  const agy = turnPrompt({
+    ...base,
+    provider: "antigravity",
+    question: "Explain /goal vs /src/app.ts",
+    note,
+  });
+  const afterRequest = agy.prompt.slice(agy.prompt.indexOf("\n"));
+  expect(agy.prompt).toContain("My request: Explain /goal vs /src/app.ts");
+  expect(afterRequest).toContain("Agent teams");
+  expect(afterRequest).toContain("/src/app.ts");
+  expect(afterRequest).toContain("/src/index.ts");
+  expect(afterRequest).not.toMatch(
+    /(?:^|[\s"])\/(?:goal|swarm|teamwork|plan)\b/u,
+  );
+
+  const codex = turnPrompt({ ...base, provider: "codex", note });
+  expect(codex.prompt).toContain("/goal");
+  expect(codex.prompt).not.toContain("\u2060");
+});
