@@ -15,7 +15,11 @@ export {
 } from "./account";
 export { antigravityQuestion, answerAntigravityQuestion } from "./questions";
 export { AntigravitySubagents, antigravitySubagents } from "./subagents";
-export { antigravityFailure } from "./failure";
+export {
+  antigravityFailure,
+  antigravityRefusal,
+  antigravityResetAt,
+} from "./failure";
 export { antigravityOffer } from "./listed-skills";
 export { TextSpeed } from "./text-speed";
 export { geminiCache } from "./prompt-cache";
