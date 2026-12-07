@@ -12,7 +12,7 @@ const now = new Date(2026, 9, 14, 14, 20).getTime();
 const HOUR = 3_600_000;
 
 const account = (
-  provider: "claude" | "codex",
+  provider: "claude" | "codex" | "antigravity",
   id: string,
   label: string,
   signedIn = true,
@@ -25,7 +25,7 @@ const account = (
 });
 
 const usage = (
-  provider: "claude" | "codex",
+  provider: "claude" | "codex" | "antigravity",
   used: { session?: number; weekly?: number },
   resets: SavedResets | null = null,
 ): ProviderUsage => ({
@@ -92,6 +92,119 @@ describe("which accounts show", () => {
       now,
     );
     expect(roomiest([a!, b!])).toBe(b);
+  });
+
+  it("splits independent Antigravity model pools into separate room columns", () => {
+    const pools: ProviderUsage = {
+      provider: "antigravity",
+      message: null,
+      windows: [
+        {
+          id: "gemini-weekly",
+          label: "Gemini · Weekly",
+          kind: "weekly",
+          usedPercent: 20,
+          resetsAt: now + 3 * 24 * HOUR,
+          periodMs: WEEK_MS,
+        },
+        {
+          id: "gemini-5h",
+          label: "Gemini · 5h",
+          kind: "session",
+          usedPercent: 10,
+          resetsAt: now + 3 * HOUR,
+          periodMs: SESSION_MS,
+        },
+        {
+          id: "3p-5h",
+          label: "Claude & GPT · 5h",
+          kind: "session",
+          usedPercent: 100,
+          resetsAt: now + 2 * HOUR,
+          periodMs: SESSION_MS,
+        },
+        {
+          id: "3p-weekly",
+          label: "Claude & GPT · Weekly",
+          kind: "weekly",
+          usedPercent: 100,
+          resetsAt: now + 4 * 24 * HOUR,
+          periodMs: WEEK_MS,
+        },
+      ],
+    };
+
+    const single = roomAccounts(
+      [account("antigravity", "default", "Default")],
+      () => pools,
+      now,
+    );
+    expect(single.map((a) => [a.key, a.name, a.pool])).toEqual([
+      ["antigravity:default:Gemini", "Gemini", "Gemini"],
+      ["antigravity:default:Claude & GPT", "Claude & GPT", "Claude & GPT"],
+    ]);
+    expect(single[0]!.tanks.map((t) => t.window.id)).toEqual([
+      "gemini-5h",
+      "gemini-weekly",
+    ]);
+    expect(tankWords(single[0]!.tanks[0]!, now, single[0]!.pool)).toMatchObject(
+      {
+        title: "5 hours",
+        left: "90% left",
+      },
+    );
+    // Exhausted Claude & GPT does not drag Gemini down when picking the roomiest pool.
+    expect(roomiest(single)).toBe(single[0]);
+
+    const multi = roomAccounts(
+      [
+        account("antigravity", "default", "Default"),
+        account("antigravity", "work", "Work"),
+      ],
+      () => pools,
+      now,
+    );
+    expect(multi.map((a) => a.name)).toEqual([
+      "Default · Gemini",
+      "Default · Claude & GPT",
+      "Work · Gemini",
+      "Work · Claude & GPT",
+    ]);
+  });
+
+  it("does not split non-Antigravity model-scoped windows into separate columns", () => {
+    const claudeOnly: ProviderUsage = {
+      provider: "claude",
+      message: null,
+      windows: [
+        {
+          id: "model:Fable",
+          label: "Fable · Weekly",
+          model: "Fable",
+          kind: "weekly",
+          usedPercent: 30,
+          resetsAt: now + 3 * 24 * HOUR,
+          periodMs: WEEK_MS,
+        },
+        {
+          id: "model:Opus",
+          label: "Opus · Weekly",
+          model: "Opus",
+          kind: "weekly",
+          usedPercent: 10,
+          resetsAt: now + 3 * 24 * HOUR,
+          periodMs: WEEK_MS,
+        },
+      ],
+    };
+
+    const list = roomAccounts(
+      [account("claude", "default", "Default")],
+      () => claudeOnly,
+      now,
+    );
+    expect(list.map((a) => a.name)).toEqual(["Claude"]);
+    expect(list[0]!.tanks).toHaveLength(2);
   });
 });
 
