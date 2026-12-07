@@ -1,5 +1,4 @@
 import {
-  chmod,
   mkdir,
   mkdtemp,
   readFile,
@@ -16,12 +15,9 @@ import {
   WEEK_MS,
 } from "../../../shared/provider-usage";
 import {
-  ANTIGRAVITY_USAGE_MIN_VERSION,
-  antigravityUsageEnv,
   createAntigravityUsageReader,
   mapAntigravityUsage,
-  runAntigravityUsage,
-  type RunUsageCommand,
+  sweepAntigravityUsageTokens,
 } from "./usage";
 
 const dirs: string[] = [];
@@ -31,14 +27,19 @@ afterEach(async () => {
     await rm(dirs.pop()!, { recursive: true, force: true }).catch(() => {});
 });
 
+async function makeTempDir(prefix: string) {
+  const dir = await mkdtemp(join(tmpdir(), prefix));
+  dirs.push(dir);
+  return dir;
+}
+
 async function makeProfile(
   options: {
     token?: unknown;
     authType?: string;
   } = {},
 ) {
-  const dir = await mkdtemp(join(tmpdir(), "relay-agy-usage-test-"));
-  dirs.push(dir);
+  const dir = await makeTempDir("relay-agy-usage-test-");
   const acp = join(dir, "antigravity-acp");
   await mkdir(acp, { recursive: true });
   if (options.authType) {
@@ -115,6 +116,14 @@ const SAMPLE_OUTPUT = {
     },
   },
 };
+
+/** Writes a cross-platform Node script that plays the `agy` CLI. */
+async function makeFakeAgy(body: string, version = "1.5.22") {
+  const dir = await makeTempDir("relay-agy-bin-");
+  const script = join(dir, "fake-agy.mjs");
+  await writeFile(script, body);
+  return { version, command: process.execPath, args: [script] };
+}
 
 describe("mapAntigravityUsage", () => {
   it("groups Gemini ahead of Claude & GPT, shortest cadence first, and drops epoch resets", () => {
@@ -210,73 +219,87 @@ describe("mapAntigravityUsage", () => {
   });
 });
 
-describe("antigravityUsageEnv", () => {
-  it("isolates HOME/USERPROFILE, strips ambient Google credentials, and pins file storage", () => {
-    const env = antigravityUsageEnv("/tmp/isolated-home", {
-      PATH: "/usr/bin",
-      HOME: "/real/home",
-      USERPROFILE: "C:\\Users\\real",
-      GEMINI_HOME: "/custom/gemini",
-      GEMINI_API_KEY: "secret",
-      google_api_key: "secret-lower",
-      AGY_CLI_DISABLE_AUTO_UPDATE: "1",
-    });
-    expect(env.HOME).toBe("/tmp/isolated-home");
-    expect(env.USERPROFILE).toBe("/tmp/isolated-home");
-    expect(env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1");
-    expect(env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe("true");
-    expect(env.PATH).toBe("/usr/bin");
-    expect(env.GEMINI_HOME).toBeUndefined();
-    expect(env.GEMINI_API_KEY).toBeUndefined();
-    expect(env.google_api_key).toBeUndefined();
-  });
-});
-
 describe("createAntigravityUsageReader", () => {
-  const cli = {
-    version: ANTIGRAVITY_USAGE_MIN_VERSION,
-    command: "/bin/agy",
-    args: [],
-  };
-
-  it("copies the profile token into a temporary home, parses limits, and removes the temp home", async () => {
+  it("isolates HOME/USERPROFILE, strips ambient Google vars, keeps persistent state, and deletes copied token", async () => {
     const home = await makeProfile({
       token: savedToken(),
       authType: "oauth-personal",
     });
-    let seenHome = "";
-    let seenToken = "";
-    const run: RunUsageCommand = async (_cli, usageHome, env) => {
-      seenHome = usageHome;
-      expect(env.HOME).toBe(usageHome);
-      expect(env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1");
-      seenToken = await readFile(
+    const usageHome = await makeTempDir("relay-agy-usage-home-");
+    const capturePath = join(usageHome, "captured.json");
+    const cli = await makeFakeAgy(`
+      import { readFileSync, writeFileSync } from "node:fs";
+      import { join } from "node:path";
+      const tokenPath = join(process.env.HOME, ".gemini", "antigravity-cli", "antigravity-oauth-token");
+      writeFileSync(${JSON.stringify(capturePath)}, JSON.stringify({
+        argv: process.argv.slice(2),
+        home: process.env.HOME,
+        userProfile: process.env.USERPROFILE,
+        forceFile: process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE,
+        disableUpdate: process.env.AGY_CLI_DISABLE_AUTO_UPDATE,
+        envKeys: Object.keys(process.env),
+        token: JSON.parse(readFileSync(tokenPath, "utf8")),
+      }));
+      // Simulate CLI persistent state that must survive across reads.
+      writeFileSync(join(process.env.HOME, ".gemini", "antigravity-cli", "installation_id"), "stable-id");
+      process.stdout.write(${JSON.stringify(JSON.stringify(SAMPLE_OUTPUT))});
+    `);
+
+    const result = await createAntigravityUsageReader(home, {
+      installed: async () => cli,
+      usageHome,
+      baseEnv: {
+        ...process.env,
+        home: "/real/lower-home",
+        UserProfile: "C:\\Users\\real",
+        GEMINI_HOME: "/custom/gemini",
+        GEMINI_API_KEY: "secret",
+        google_api_key: "secret-lower",
+        AGY_CLI_DISABLE_AUTO_UPDATE: "1",
+      },
+    })();
+
+    expect(providerUsageSchema.parse(result).windows).toHaveLength(4);
+    expect(result.message).toBeNull();
+
+    const captured = JSON.parse(await readFile(capturePath, "utf8"));
+    expect(captured.argv).toEqual(["usage", "--json"]);
+    expect(captured.home).toBe(usageHome);
+    expect(captured.userProfile).toBe(usageHome);
+    expect(captured.forceFile).toBe("1");
+    expect(captured.disableUpdate).toBe("true");
+    expect(captured.token).toEqual(savedToken());
+    // Stripped case-insensitively so Windows mixed-case keys cannot collide.
+    const upperKeys = new Set(
+      captured.envKeys.map((k: string) => k.toUpperCase()),
+    );
+    expect(upperKeys.has("GEMINI_HOME")).toBe(false);
+    expect(upperKeys.has("GEMINI_API_KEY")).toBe(false);
+    expect(upperKeys.has("GOOGLE_API_KEY")).toBe(false);
+    expect(
+      captured.envKeys.filter((k: string) => k.toUpperCase() === "USERPROFILE"),
+    ).toEqual(["USERPROFILE"]);
+    expect(
+      captured.envKeys.filter((k: string) => k.toUpperCase() === "HOME"),
+    ).toEqual(["HOME"]);
+
+    // Copied token is deleted after the read; persistent CLI state stays; original token is untouched.
+    await expect(
+      stat(
         join(
           usageHome,
           ".gemini",
           "antigravity-cli",
           "antigravity-oauth-token",
         ),
+      ),
+    ).rejects.toThrow();
+    expect(
+      await readFile(
+        join(usageHome, ".gemini", "antigravity-cli", "installation_id"),
         "utf8",
-      );
-      return {
-        code: 0,
-        stdout: JSON.stringify(SAMPLE_OUTPUT),
-        stderr: "",
-        timedOut: false,
-      };
-    };
-
-    const result = await createAntigravityUsageReader(home, {
-      installed: async () => cli,
-      run,
-    })();
-
-    expect(providerUsageSchema.parse(result).windows).toHaveLength(4);
-    expect(result.message).toBeNull();
-    expect(JSON.parse(seenToken)).toEqual(savedToken());
-    await expect(stat(seenHome)).rejects.toThrow();
-    // Original profile token stays untouched.
+      ),
+    ).toBe("stable-id");
     expect(
       JSON.parse(
         await readFile(
@@ -288,11 +311,12 @@ describe("createAntigravityUsageReader", () => {
   });
 
   it("skips spawning for non-Google auth, older CLI versions, missing CLI, and signed-out profiles", async () => {
-    let calls = 0;
-    const run: RunUsageCommand = async () => {
-      calls++;
-      return { code: 0, stdout: "", stderr: "", timedOut: false };
-    };
+    const markerDir = await makeTempDir("relay-agy-nospawn-");
+    const marker = join(markerDir, "ran");
+    const cli = await makeFakeAgy(`
+      import { writeFileSync } from "node:fs";
+      writeFileSync(${JSON.stringify(marker)}, "ran");
+    `);
 
     const apiKeyHome = await makeProfile({
       authType: "gemini-api-key",
@@ -302,7 +326,6 @@ describe("createAntigravityUsageReader", () => {
       (
         await createAntigravityUsageReader(apiKeyHome, {
           installed: async () => cli,
-          run,
         })()
       ).message,
     ).toContain("Google sign-in");
@@ -312,7 +335,6 @@ describe("createAntigravityUsageReader", () => {
       (
         await createAntigravityUsageReader(signedOutHome, {
           installed: async () => cli,
-          run,
         })()
       ).message,
     ).toContain("Sign in");
@@ -325,7 +347,6 @@ describe("createAntigravityUsageReader", () => {
       (
         await createAntigravityUsageReader(signedInHome, {
           installed: async () => undefined,
-          run,
         })()
       ).message,
     ).toContain("Settings → Agents");
@@ -334,53 +355,77 @@ describe("createAntigravityUsageReader", () => {
       (
         await createAntigravityUsageReader(signedInHome, {
           installed: async () => ({ ...cli, version: "1.5.21" }),
-          run,
         })()
       ).message,
     ).toContain("1.5.22");
 
-    expect(calls).toBe(0);
+    await expect(stat(marker)).rejects.toThrow();
   });
 
-  it("classifies CLI errors without touching saved credentials", async () => {
+  it("classifies CLI errors and timeouts without touching saved credentials", async () => {
     const home = await makeProfile({ token: savedToken() });
-    const probeWith = (
-      result: Partial<{
-        code: number | null;
-        stdout: string;
-        stderr: string;
-        timedOut: boolean;
-      }>,
-    ) =>
-      createAntigravityUsageReader(home, {
-        installed: async () => cli,
-        run: async () => ({
-          code: 1,
-          stdout: "",
-          stderr: "",
-          timedOut: false,
-          ...result,
-        }),
-      })();
+    const usageHome = await makeTempDir("relay-agy-errors-");
 
+    const signedOutCli = await makeFakeAgy(
+      `process.stderr.write("Error: Please sign in to view account usage.\\n"); process.exit(1);`,
+    );
     expect(
       (
-        await probeWith({
-          stderr: "Error: Please sign in to view account usage.",
-        })
+        await createAntigravityUsageReader(home, {
+          installed: async () => signedOutCli,
+          usageHome,
+        })()
       ).message,
     ).toContain("Sign in");
-    expect(
-      (await probeWith({ stderr: 'Error: unexpected argument "usage".' }))
-        .message,
-    ).toContain("1.5.22");
-    expect((await probeWith({ timedOut: true })).message).toContain("Refresh");
-    expect((await probeWith({ code: 0, stdout: "bad" })).message).toContain(
-      "Refresh",
+
+    const oldCli = await makeFakeAgy(
+      `process.stderr.write('Error: unexpected argument "usage".\\n'); process.exit(1);`,
+      "custom-dev",
     );
+    expect(
+      (
+        await createAntigravityUsageReader(home, {
+          installed: async () => oldCli,
+          usageHome,
+        })()
+      ).message,
+    ).toContain("1.5.22");
+
+    const badJsonCli = await makeFakeAgy(`process.stdout.write("not json");`);
+    expect(
+      (
+        await createAntigravityUsageReader(home, {
+          installed: async () => badJsonCli,
+          usageHome,
+        })()
+      ).message,
+    ).toContain("Refresh");
+
+    const hangCli = await makeFakeAgy(`setTimeout(() => {}, 30000);`);
+    expect(
+      (
+        await createAntigravityUsageReader(home, {
+          installed: async () => hangCli,
+          usageHome,
+          timeoutMs: 150,
+        })()
+      ).message,
+    ).toContain("Refresh");
+
+    // Original token stays intact; copied token was removed after timeout too.
     await expect(
       stat(join(home, "antigravity-acp", "antigravity-oauth-token")),
     ).resolves.toBeDefined();
+    await expect(
+      stat(
+        join(
+          usageHome,
+          ".gemini",
+          "antigravity-cli",
+          "antigravity-oauth-token",
+        ),
+      ),
+    ).rejects.toThrow();
   });
 
   it("discards a stale read when the profile signs out or switches accounts mid-read", async () => {
@@ -388,109 +433,78 @@ describe("createAntigravityUsageReader", () => {
     const tokenPath = join(home, "antigravity-acp", "antigravity-oauth-token");
 
     // Sign out during the read -> must report signed out, not stale windows.
+    const signOutCli = await makeFakeAgy(`
+      import { rmSync } from "node:fs";
+      rmSync(${JSON.stringify(tokenPath)});
+      process.stdout.write(${JSON.stringify(JSON.stringify(SAMPLE_OUTPUT))});
+    `);
     const afterSignOut = await createAntigravityUsageReader(home, {
-      installed: async () => cli,
-      run: async () => {
-        await rm(tokenPath);
-        return {
-          code: 0,
-          stdout: JSON.stringify(SAMPLE_OUTPUT),
-          stderr: "",
-          timedOut: false,
-        };
-      },
+      installed: async () => signOutCli,
     })();
     expect(afterSignOut.windows).toEqual([]);
     expect(afterSignOut.message).toContain("Sign in");
 
     // Switch account during the first read -> retries once and returns the new account's limits.
     await writeFile(tokenPath, JSON.stringify(savedToken("first")));
-    let attempt = 0;
-    const afterSwitch = await createAntigravityUsageReader(home, {
-      installed: async () => cli,
-      run: async () => {
-        attempt++;
-        if (attempt === 1) {
-          await writeFile(tokenPath, JSON.stringify(savedToken("second")));
-          return {
-            code: 0,
-            stdout: JSON.stringify(SAMPLE_OUTPUT),
-            stderr: "",
-            timedOut: false,
-          };
-        }
-        return {
-          code: 0,
-          stdout: JSON.stringify({
-            status: "SUCCESS",
-            command: {
-              name: "usage",
-              data: {
-                groups: [
-                  {
-                    name: "Gemini Models",
-                    buckets: [
-                      {
-                        id: "gemini-5h",
-                        window: "5h",
-                        remaining_fraction: 0.75,
-                        reset_time: "2026-12-07T15:00:00Z",
-                      },
-                    ],
-                  },
-                ],
-              },
+    const countFile = join(home, "attempts.txt");
+    const secondPayload = {
+      status: "SUCCESS",
+      command: {
+        name: "usage",
+        data: {
+          groups: [
+            {
+              name: "Gemini Models",
+              buckets: [
+                {
+                  id: "gemini-5h",
+                  window: "5h",
+                  remaining_fraction: 0.75,
+                  reset_time: "2026-12-07T15:00:00Z",
+                },
+              ],
             },
-          }),
-          stderr: "",
-          timedOut: false,
-        };
+          ],
+        },
       },
+    };
+    const switchCli = await makeFakeAgy(`
+      import { existsSync, readFileSync, writeFileSync } from "node:fs";
+      const n = existsSync(${JSON.stringify(countFile)}) ? Number(readFileSync(${JSON.stringify(countFile)}, "utf8")) + 1 : 1;
+      writeFileSync(${JSON.stringify(countFile)}, String(n));
+      if (n === 1) {
+        writeFileSync(${JSON.stringify(tokenPath)}, ${JSON.stringify(JSON.stringify(savedToken("second")))});
+        process.stdout.write(${JSON.stringify(JSON.stringify(SAMPLE_OUTPUT))});
+      } else {
+        process.stdout.write(${JSON.stringify(JSON.stringify(secondPayload))});
+      }
+    `);
+    const afterSwitch = await createAntigravityUsageReader(home, {
+      installed: async () => switchCli,
     })();
-    expect(attempt).toBe(2);
+    expect(await readFile(countFile, "utf8")).toBe("2");
     expect(afterSwitch.windows).toHaveLength(1);
     expect(afterSwitch.windows[0]!.usedPercent).toBeCloseTo(25, 5);
   });
 
-  it.skipIf(process.platform === "win32")(
-    "spawns a real executable, passes isolated HOME, and kills on timeout",
-    async () => {
-      const binDir = await mkdtemp(join(tmpdir(), "relay-agy-bin-"));
-      dirs.push(binDir);
-      const script = join(binDir, "agy");
-      await writeFile(
-        script,
-        [
-          "#!/bin/sh",
-          '[ "$1 $2" = "usage --json" ] || exit 9',
-          '[ "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" = "1" ] || exit 8',
-          '[ "$AGY_CLI_DISABLE_AUTO_UPDATE" = "true" ] || exit 7',
-          'test -f "$HOME/.gemini/antigravity-cli/antigravity-oauth-token" || exit 6',
-          `printf '%s' '${JSON.stringify(SAMPLE_OUTPUT)}'`,
-        ].join("\n"),
-      );
-      await chmod(script, 0o755);
+  it("sweeps leftover copied usage tokens at startup without removing persistent CLI state", async () => {
+    const root = await makeTempDir("relay-agy-sweep-");
+    const cliDir = join(
+      root,
+      "usage-home",
+      "work",
+      ".gemini",
+      "antigravity-cli",
+    );
+    await mkdir(cliDir, { recursive: true });
+    const token = join(cliDir, "antigravity-oauth-token");
+    const installId = join(cliDir, "installation_id");
+    await writeFile(token, "leftover-token");
+    await writeFile(installId, "keep-me");
 
-      const home = await makeProfile({ token: savedToken() });
-      const result = await createAntigravityUsageReader(home, {
-        installed: async () => ({
-          version: ANTIGRAVITY_USAGE_MIN_VERSION,
-          command: script,
-          args: [],
-        }),
-      })();
-      expect(result.windows).toHaveLength(4);
+    await sweepAntigravityUsageTokens(root);
 
-      const hang = join(binDir, "agy-hang");
-      await writeFile(hang, "#!/bin/sh\nsleep 30\n");
-      await chmod(hang, 0o755);
-      const timed = await runAntigravityUsage(
-        { version: ANTIGRAVITY_USAGE_MIN_VERSION, command: hang, args: [] },
-        binDir,
-        antigravityUsageEnv(binDir),
-        150,
-      );
-      expect(timed.timedOut).toBe(true);
-    },
-  );
+    await expect(stat(token)).rejects.toThrow();
+    expect(await readFile(installId, "utf8")).toBe("keep-me");
+  });
 });

@@ -87,6 +87,10 @@ test("Antigravity asks fixed questions in full access, compacts, plans, and offe
       content: { type: "text", text },
     },
   });
+  const reset5h = new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString();
+  const resetWeek = new Date(
+    Date.now() + 5 * 24 * 60 * 60 * 1000,
+  ).toISOString();
   const scenario = {
     signedIn: true,
     signIn: "oauth-personal",
@@ -108,13 +112,13 @@ test("Antigravity asks fixed questions in full access, compacts, plans, and offe
                   id: "gemini-5h",
                   window: "5h",
                   remaining_fraction: 0.7,
-                  reset_time: "2026-12-08T12:00:00Z",
+                  reset_time: reset5h,
                 },
                 {
                   id: "gemini-weekly",
                   window: "weekly",
                   remaining_fraction: 0.4,
-                  reset_time: "2026-12-14T12:00:00Z",
+                  reset_time: resetWeek,
                 },
               ],
             },
@@ -125,13 +129,13 @@ test("Antigravity asks fixed questions in full access, compacts, plans, and offe
                   id: "3p-5h",
                   window: "5h",
                   remaining_fraction: 0.9,
-                  reset_time: "2026-12-08T12:00:00Z",
+                  reset_time: reset5h,
                 },
                 {
                   id: "3p-weekly",
                   window: "weekly",
                   remaining_fraction: 0.6,
-                  reset_time: "2026-12-14T12:00:00Z",
+                  reset_time: resetWeek,
                 },
               ],
             },

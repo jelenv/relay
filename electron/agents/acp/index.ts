@@ -26,7 +26,10 @@ import { clearProviderUsage } from "../provider-usage";
 import { AcpRegistry, acpRegistry, registryProfile } from "./registry";
 
 export type { AcpProvider } from "./profiles";
-export { configureAntigravity } from "../antigravity";
+export {
+  configureAntigravity,
+  sweepAntigravityUsageTokens,
+} from "../antigravity";
 export { AcpRegistry, acpRegistry, configureAcpRegistry } from "./registry";
 
 /** Who `provider` is signed in as, for an ACP agent Relay signs in; undefined when it can't tell. */

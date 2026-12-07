@@ -163,6 +163,8 @@ function antigravitySetup() {
   return setup;
 }
 
+export const antigravityRoot = () => setup?.root;
+
 export const currentAntigravity = () =>
   installedAntigravity(antigravitySetup().root);
 

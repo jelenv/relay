@@ -15,10 +15,7 @@ import {
   type RoomAccount,
   type RoomTank,
 } from "./room";
-import {
-  expiryWords,
-  resetCount,
-} from "../../agents/saved-resets/saved-resets";
+import { expiryWords, resetCount } from "../../agents/saved-resets/saved-resets";
 import { ResetUsage } from "../../agents/saved-resets/ResetUsage";
 import type { Room } from "./useRoom";
 import "./room.css";

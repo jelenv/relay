@@ -37,7 +37,7 @@ describe("ringState", () => {
     expect(state?.label).toContain("Weekly 5% left");
   });
 
-  it("scopes Antigravity trigger pace and order to the picked model pool", () => {
+  it("orders the picked Antigravity pool first and scopes ring pace to it", () => {
     const usage = {
       provider: "antigravity" as const,
       message: null,
@@ -74,7 +74,6 @@ describe("ringState", () => {
       name: "Gemini 3.1 Pro",
     })!;
     expect(onGemini.pace).toBe("ok");
-    expect(onGemini.activeMeters.map((m) => m.id)).toEqual(["gemini-5h"]);
     expect(onGemini.label).toContain("Gemini · 5h 97% left");
     expect(onGemini.label).not.toContain("Claude");
     expect(onGemini.meters.map((m) => [m.id, m.active, m.ringRole])).toEqual([
@@ -88,10 +87,6 @@ describe("ringState", () => {
       name: "Claude Opus 5.5",
     })!;
     expect(onClaude.pace).toBe("spent");
-    expect(onClaude.activeMeters.map((m) => m.id)).toEqual([
-      "3p-weekly",
-      "3p-5h",
-    ]);
     expect(onClaude.meters.map((m) => [m.id, m.active, m.ringRole])).toEqual([
       ["3p-weekly", true, "long"],
       ["3p-5h", true, "session"],

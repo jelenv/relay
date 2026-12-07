@@ -25,6 +25,7 @@ import { readOpenCodeUsage } from "./opencode/go-usage";
 import { reportsUsage, type UsageProvider } from "../../shared/agents";
 import { SYSTEM_ACCOUNT } from "../../shared/agent-accounts";
 import { recordUsage } from "./usage-history";
+import { accountHome } from "./accounts";
 import { profileDir } from "./accounts/profiles";
 import { withTimeout } from "../util/timeout";
 import { asRecord } from "../../shared/records";
@@ -58,9 +59,6 @@ const LOAD_TIMEOUT = 60_000;
 /** By `provider:account`. */
 const cache = new Map<string, { at: number; value: ProviderUsage }>();
 const pending = new Map<string, Promise<ProviderUsage>>();
-const epochs = new Map<string, number>();
-
-const epochOf = (key: string) => epochs.get(key) ?? 0;
 
 /** Drops cached limits so a changed sign-in is read fresh and late reads can't land. */
 export function clearProviderUsage(provider: string, account?: string) {
@@ -68,11 +66,10 @@ export function clearProviderUsage(provider: string, account?: string) {
   const prefix = `${provider}:`;
   const keys = account
     ? [`${prefix}${account}`]
-    : [
-        ...new Set([...cache.keys(), ...pending.keys(), ...epochs.keys()]),
-      ].filter((key) => key.startsWith(prefix));
+    : [...new Set([...cache.keys(), ...pending.keys()])].filter((key) =>
+        key.startsWith(prefix),
+      );
   for (const key of keys) {
-    epochs.set(key, epochOf(key) + 1);
     cache.delete(key);
     pending.delete(key);
   }
@@ -90,7 +87,8 @@ const readers: Record<
   claude: { load: loadClaude, ttl: CLAUDE_TTL },
   codex: { load: loadCodex },
   antigravity: {
-    load: (account) => readAntigravityUsage(account),
+    load: (account) =>
+      readAntigravityUsage(accountHome("antigravity", account), account),
     ttl: ANTIGRAVITY_TTL,
     emptyTtl: ANTIGRAVITY_EMPTY_TTL,
   },
@@ -119,10 +117,9 @@ export function readProviderUsage(
   }
   const existing = pending.get(key);
   if (existing) return existing;
-  const epoch = epochOf(key);
   // Later readings join this one, so one that never settles would freeze the ring.
   const task = withTimeout(
-    readers[provider].load(account),
+    reader.load(account),
     LOAD_TIMEOUT,
     `${provider} usage took too long`,
   )
@@ -133,11 +130,11 @@ export function readProviderUsage(
       const checked = providerUsageSchema.safeParse(value);
       if (!checked.success) {
         const fallback = unreadable(provider);
-        if (epochOf(key) === epoch)
+        if (pending.get(key) === task)
           cache.set(key, { at: Date.now(), value: fallback });
         return fallback;
       }
-      if (epochOf(key) !== epoch) return checked.data;
+      if (pending.get(key) !== task) return checked.data;
       const activeHours = await recordUsage(
         checked.data,
         account === SYSTEM_ACCOUNT ? provider : key,
@@ -147,7 +144,7 @@ export function readProviderUsage(
         activeHours,
       });
       const parsed = withHours.success ? withHours.data : checked.data;
-      if (epochOf(key) === epoch)
+      if (pending.get(key) === task)
         cache.set(key, { at: Date.now(), value: parsed });
       return parsed;
     })

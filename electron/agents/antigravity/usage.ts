@@ -1,17 +1,10 @@
-import {
-  chmod,
-  mkdir,
-  mkdtemp,
-  readFile,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import { SYSTEM_ACCOUNT } from "../../../shared/agent-accounts";
 import { compareVersions, parseVersion } from "../../../shared/agent-updates";
 import {
+  antigravityPoolForWindow,
   SESSION_MS,
   WEEK_MS,
   type ProviderUsage,
@@ -19,34 +12,39 @@ import {
 } from "../../../shared/provider-usage";
 import { spawnExecutable } from "../../platform/executables";
 import { stopProcessTree } from "../../platform/terminate";
-import { profileDir, usualHome } from "../accounts/profiles";
 import {
-  antigravityTokenFile,
   loginFingerprint,
-  parseSavedLogin,
   readSavedLogin,
+  readSavedLoginSnapshot,
   usesGoogleSignIn,
 } from "./account";
-import { currentAntigravity, type InstalledAntigravity } from "./install";
+import {
+  antigravityRoot,
+  currentAntigravity,
+  type InstalledAntigravity,
+} from "./install";
 
 /** The first Antigravity CLI release with `agy usage --json`. */
-export const ANTIGRAVITY_USAGE_MIN_VERSION = "1.5.22";
+const MIN_USAGE_VERSION = "1.5.22";
 
-const PROBE_TIMEOUT_MS = 30_000;
+const PROBE_TIMEOUT_MS = 25_000;
 const KILL_GRACE_MS = 2_000;
 const MAX_STDOUT_BYTES = 256 * 1024;
 const MAX_STDERR_BYTES = 16 * 1024;
+const USAGE_HOME_DIR = "usage-home";
 
 const SIGN_IN_MESSAGE = "Sign in with Google to see Antigravity limits.";
 const GOOGLE_ONLY_MESSAGE = "Antigravity usage needs a Google sign-in.";
 const NOT_INSTALLED_MESSAGE =
   "Set Antigravity up in Settings → Agents to see limits.";
-const UPDATE_MESSAGE = `Update Antigravity to ${ANTIGRAVITY_USAGE_MIN_VERSION} or newer to see limits.`;
+const UPDATE_MESSAGE = `Update Antigravity to ${MIN_USAGE_VERSION} or newer to see limits.`;
 const FAILED_MESSAGE =
   "Couldn't read Antigravity limits. Refresh to try again.";
 const EMPTY_MESSAGE = "Antigravity did not report usable quota windows.";
 
 const STRIPPED_ENV_KEYS = new Set([
+  "HOME",
+  "USERPROFILE",
   "GEMINI_API_KEY",
   "GOOGLE_API_KEY",
   "GOOGLE_APPLICATION_CREDENTIALS",
@@ -88,18 +86,12 @@ const usageOutputSchema = z.object({
   }),
 });
 
-export interface UsageCommandResult {
+interface UsageCommandResult {
   code: number | null;
   stdout: string;
   stderr: string;
   timedOut: boolean;
 }
-
-export type RunUsageCommand = (
-  cli: InstalledAntigravity,
-  home: string,
-  env: Record<string, string>,
-) => Promise<UsageCommandResult>;
 
 const unavailable = (message: string): ProviderUsage => ({
   provider: "antigravity",
@@ -107,21 +99,8 @@ const unavailable = (message: string): ProviderUsage => ({
   message,
 });
 
-function bucketFamily(
-  id: string,
-  groupName: string | undefined,
-  bucketName: string | undefined,
-) {
-  if (id.startsWith("gemini-")) return "Gemini";
-  if (id.startsWith("3p-")) return "Claude & GPT";
-  return groupName?.trim() || bucketName?.trim() || id;
-}
-
-function poolRank(id: string) {
-  if (id.startsWith("gemini-")) return 0;
-  if (id.startsWith("3p-")) return 1;
-  return 2;
-}
+const usageTokenPath = (usageHome: string) =>
+  join(usageHome, ".gemini", "antigravity-cli", "antigravity-oauth-token");
 
 /**
  * Maps `agy usage --json` stdout into Relay windows. Returns `null` when the
@@ -143,7 +122,9 @@ export function mapAntigravityUsage(stdout: string): UsageWindow[] | null {
       if (bucket.disabled || bucket.remaining_fraction === undefined) continue;
       if (bucket.window !== "5h" && bucket.window !== "weekly") continue;
       const kind = bucket.window === "weekly" ? "weekly" : "session";
-      const family = bucketFamily(bucket.id, group.name, bucket.name);
+      const pool = antigravityPoolForWindow(bucket.id);
+      const family =
+        pool?.name ?? (group.name?.trim() || bucket.name?.trim() || bucket.id);
       const remaining = Math.max(0, Math.min(1, bucket.remaining_fraction));
       const reset = Date.parse(bucket.reset_time ?? "");
       // Untouched buckets report the Unix epoch or a rolling reset; leave unset.
@@ -161,20 +142,16 @@ export function mapAntigravityUsage(stdout: string): UsageWindow[] | null {
   }
 
   return windows.sort((a, b) => {
-    const rankDiff = poolRank(a.id ?? "") - poolRank(b.id ?? "");
-    if (rankDiff !== 0) return rankDiff;
+    const rankA = antigravityPoolForWindow(a.id)?.rank ?? 2;
+    const rankB = antigravityPoolForWindow(b.id)?.rank ?? 2;
+    if (rankA !== rankB) return rankA - rankB;
     return a.periodMs - b.periodMs;
   });
 }
 
-/**
- * Isolated environment for `agy usage --json`: `agy usage` ignores GEMINI_HOME
- * and reads `$HOME/.gemini/antigravity-cli/antigravity-oauth-token`, so each
- * read runs in a temporary home with only the profile's copied token.
- */
-export function antigravityUsageEnv(
+function usageEnv(
   usageHome: string,
-  baseEnv: NodeJS.ProcessEnv = process.env,
+  baseEnv: NodeJS.ProcessEnv,
 ): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(baseEnv)) {
@@ -201,12 +178,11 @@ function appendCapped(
   bytes.total += slice.byteLength;
 }
 
-/** Runs `agy usage --json` in `usageHome`, killing the process tree on timeout. */
-export function runAntigravityUsage(
+function runUsageCli(
   cli: InstalledAntigravity,
   usageHome: string,
   env: Record<string, string>,
-  timeoutMs = PROBE_TIMEOUT_MS,
+  timeoutMs: number,
 ): Promise<UsageCommandResult> {
   return new Promise((resolve) => {
     const child = spawnExecutable(
@@ -260,6 +236,7 @@ export function runAntigravityUsage(
     );
     child.once("error", () => finish(null));
     child.once("close", async (code) => {
+      clearTimeout(timer);
       await stopping;
       finish(code);
     });
@@ -280,40 +257,56 @@ function failureMessage(result: UsageCommandResult): ProviderUsage {
   return unavailable(FAILED_MESSAGE);
 }
 
+/**
+ * Runs `agy usage --json` in a private home (`persistentHome` when configured
+ * so the CLI keeps a stable installation ID across reads, else a temp dir).
+ * The copied OAuth token is always removed once the check ends.
+ */
 async function runIsolatedProbe(
   cli: InstalledAntigravity,
   tokenBytes: Buffer,
-  run: RunUsageCommand,
-  baseEnv: NodeJS.ProcessEnv,
+  {
+    persistentHome,
+    baseEnv,
+    timeoutMs,
+  }: {
+    persistentHome?: string;
+    baseEnv: NodeJS.ProcessEnv;
+    timeoutMs: number;
+  },
 ) {
-  const usageHome = await mkdtemp(join(tmpdir(), "relay-antigravity-usage-"));
+  const usageHome =
+    persistentHome ??
+    (await mkdtemp(join(tmpdir(), "relay-antigravity-usage-")));
   const tokenDir = join(usageHome, ".gemini", "antigravity-cli");
-  const copied = join(tokenDir, "antigravity-oauth-token");
+  const copied = usageTokenPath(usageHome);
   try {
     await mkdir(tokenDir, { recursive: true, mode: 0o700 });
+    // Unlink first so a fresh 0o600 file is created even in a reused home.
+    await rm(copied, { force: true }).catch(() => {});
     await writeFile(copied, tokenBytes, { mode: 0o600 });
-    if (process.platform !== "win32") await chmod(copied, 0o600);
-    return await run(cli, usageHome, antigravityUsageEnv(usageHome, baseEnv));
+    return await runUsageCli(
+      cli,
+      usageHome,
+      usageEnv(usageHome, baseEnv),
+      timeoutMs,
+    );
   } finally {
     await rm(copied, { force: true }).catch(() => {});
-    await rm(usageHome, { recursive: true, force: true }).catch(() => {});
+    if (!persistentHome)
+      await rm(usageHome, { recursive: true, force: true }).catch(() => {});
   }
 }
 
-async function readTokenSnapshot(home: string) {
-  const bytes = await readFile(antigravityTokenFile(home)).catch(
-    () => undefined,
+/** Removes any copied usage tokens left behind if Relay exited mid-read. */
+export async function sweepAntigravityUsageTokens(root: string) {
+  const base = join(root, USAGE_HOME_DIR);
+  const entries = await readdir(base).catch(() => [] as string[]);
+  await Promise.all(
+    entries.map((entry) =>
+      rm(usageTokenPath(join(base, entry)), { force: true }).catch(() => {}),
+    ),
   );
-  if (!bytes || bytes.byteLength > 64_000) return undefined;
-  const login = parseSavedLogin(bytes.toString("utf8"));
-  if (!login) return undefined;
-  return { bytes, fingerprint: loginFingerprint(login) };
-}
-
-export interface AntigravityUsageDeps {
-  installed?: () => Promise<InstalledAntigravity | undefined>;
-  run?: RunUsageCommand;
-  baseEnv?: NodeJS.ProcessEnv;
 }
 
 /** Reads limits for one Antigravity profile through the official `agy usage --json` CLI. */
@@ -321,9 +314,15 @@ export function createAntigravityUsageReader(
   home: string,
   {
     installed = () => currentAntigravity().catch(() => undefined),
-    run = runAntigravityUsage,
+    usageHome,
     baseEnv = process.env,
-  }: AntigravityUsageDeps = {},
+    timeoutMs = PROBE_TIMEOUT_MS,
+  }: {
+    installed?: () => Promise<InstalledAntigravity | undefined>;
+    usageHome?: string;
+    baseEnv?: NodeJS.ProcessEnv;
+    timeoutMs?: number;
+  } = {},
 ) {
   return async (): Promise<ProviderUsage> => {
     try {
@@ -334,25 +333,25 @@ export function createAntigravityUsageReader(
       const parsedVersion = parseVersion(cli.version);
       if (
         parsedVersion &&
-        compareVersions(parsedVersion, ANTIGRAVITY_USAGE_MIN_VERSION) < 0
+        compareVersions(parsedVersion, MIN_USAGE_VERSION) < 0
       ) {
         return unavailable(UPDATE_MESSAGE);
       }
 
       for (let attempt = 0; attempt < 2; attempt++) {
-        const snapshot = await readTokenSnapshot(home);
+        const snapshot = await readSavedLoginSnapshot(home);
         if (!snapshot) return unavailable(SIGN_IN_MESSAGE);
+        const fingerprint = loginFingerprint(snapshot.login);
 
-        const result = await runIsolatedProbe(
-          cli,
-          snapshot.bytes,
-          run,
+        const result = await runIsolatedProbe(cli, snapshot.bytes, {
+          persistentHome: usageHome,
           baseEnv,
-        );
+          timeoutMs,
+        });
 
         const after = await readSavedLogin(home);
         if (!after) return unavailable(SIGN_IN_MESSAGE);
-        if (loginFingerprint(after) !== snapshot.fingerprint) {
+        if (loginFingerprint(after) !== fingerprint) {
           if (attempt === 0) continue;
           return unavailable(FAILED_MESSAGE);
         }
@@ -374,10 +373,12 @@ export function createAntigravityUsageReader(
   };
 }
 
-export function readAntigravityUsage(account: string): Promise<ProviderUsage> {
-  const home =
-    account === SYSTEM_ACCOUNT
-      ? usualHome("antigravity")
-      : profileDir("antigravity", account);
-  return createAntigravityUsageReader(home)();
+export function readAntigravityUsage(
+  home: string,
+  account: string,
+): Promise<ProviderUsage> {
+  const root = antigravityRoot();
+  const safeAccount = account.replace(/[^a-z0-9-]/gi, "_");
+  const usageHome = root ? join(root, USAGE_HOME_DIR, safeAccount) : undefined;
+  return createAntigravityUsageReader(home, { usageHome })();
 }

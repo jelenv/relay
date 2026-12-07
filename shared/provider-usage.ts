@@ -366,8 +366,10 @@ export type UsageModel = {
 export type DialRingRole = "long" | "session";
 
 export type UsageDialRing<
-  M extends Pick<UsageMeter, "id" | "kind" | "leftPercent" | "pace" | "model"> =
+  M extends Pick<
     UsageMeter,
+    "id" | "kind" | "leftPercent" | "pace" | "model"
+  > = UsageMeter,
 > = {
   role: DialRingRole;
   meter: M;
@@ -381,11 +383,7 @@ export function worstPace(meters: Pick<UsageMeter, "pace">[]): MeterPace {
 }
 
 function modelText(model?: UsageModel) {
-  return [model?.id, model?.name]
-    .filter(Boolean)
-    .join(" ")
-    .trim()
-    .toLowerCase();
+  return [model?.id, model?.name].filter(Boolean).join(" ").trim().toLowerCase();
 }
 
 function matchesToken(text: string, token: string) {
@@ -397,10 +395,18 @@ function matchesToken(text: string, token: string) {
   return new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`).test(text);
 }
 
+/** Antigravity's independent model pools, in display order. */
+export const ANTIGRAVITY_POOLS = [
+  { prefix: "gemini-", name: "Gemini", rank: 0 },
+  { prefix: "3p-", name: "Claude & GPT", rank: 1 },
+] as const;
+
+export const antigravityPoolForWindow = (id?: string) =>
+  ANTIGRAVITY_POOLS.find((pool) => id?.startsWith(pool.prefix));
+
 function antigravityPool(text: string): "gemini-" | "3p-" | null {
   if (/\b(gemini|orchestrator)\b/.test(text)) return "gemini-";
-  if (/\b(claude|opus|sonnet|haiku|gpt|openai|o[1-9])\b/.test(text))
-    return "3p-";
+  if (/\b(claude|opus|sonnet|haiku|gpt|openai|o[1-9])\b/.test(text)) return "3p-";
   return null;
 }
 
@@ -476,7 +482,9 @@ export function dialRings<
   }
   if (longs.length >= 2) {
     const total = longs.find((m) => m.id === "total");
-    const sub = total ? tightest(longs.filter((m) => m !== total)) : undefined;
+    const sub = total
+      ? tightest(longs.filter((m) => m !== total))
+      : undefined;
     if (total && sub) {
       return [
         { role: "long", meter: total },
@@ -488,3 +496,4 @@ export function dialRings<
   if (session) return [{ role: "session", meter: session }];
   return [];
 }
+

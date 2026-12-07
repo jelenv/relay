@@ -41,31 +41,29 @@ export async function usesGoogleSignIn(home: string) {
   return !method || method === "oauth-personal" || method === "oauth-business";
 }
 
-async function readTokenFile(home: string): Promise<unknown> {
+async function readTokenSnapshotFile(home: string) {
   const path = antigravityTokenFile(home);
   const info = await stat(path).catch(() => undefined);
   if (!info?.isFile() || info.size > 64_000) return undefined;
-  const parse = async (): Promise<unknown> =>
-    JSON.parse(await readFile(path, "utf8"));
+  const load = async () => {
+    const bytes = await readFile(path);
+    const login = savedLoginSchema.safeParse(JSON.parse(bytes.toString("utf8")))
+      .data?.token;
+    return login ? { bytes, login } : undefined;
+  };
   // The CLI may be halfway through writing a renewed token.
-  return parse()
-    .catch(() => sleep(100).then(parse))
+  return load()
+    .catch(() => sleep(100).then(load))
     .catch(() => undefined);
 }
 
-/** Parses the CLI's saved OAuth JSON text into its token object, if valid. */
-export function parseSavedLogin(text: string) {
-  try {
-    return savedLoginSchema.safeParse(JSON.parse(text)).data?.token;
-  } catch {
-    return undefined;
-  }
-}
+/** The saved Google sign-in and raw file bytes from one read, retrying mid-write renewals. */
+export const readSavedLoginSnapshot = (home: string) =>
+  readTokenSnapshotFile(home);
 
 /** The profile's saved Google sign-in; the CLI rewrites it as it renews the access token. */
 export async function readSavedLogin(home: string) {
-  const saved = await readTokenFile(home);
-  return savedLoginSchema.safeParse(saved).data?.token;
+  return (await readTokenSnapshotFile(home))?.login;
 }
 
 /** Names a sign-in without its secrets; it stays the same as the access token is renewed. */

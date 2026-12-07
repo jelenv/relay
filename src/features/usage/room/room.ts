@@ -11,6 +11,7 @@ import type {
   AgentAccount,
 } from "../../../../shared/agent-accounts";
 import {
+  antigravityPoolForWindow,
   presentWindow,
   SESSION_MS,
   WEEK_MS,
@@ -43,15 +44,13 @@ export type RoomAccount = {
 };
 
 /**
- * Splits windows into independent model pools when a provider reports two or
- * more named pools (such as Antigravity's Gemini and Claude & GPT buckets).
+ * Splits Antigravity windows into independent model pools by bucket id prefix
+ * (`gemini-`, `3p-`) when two or more pools are reported.
  */
 function splitPools(windows: readonly UsageWindow[]) {
   const byPool = new Map<string, UsageWindow[]>();
   for (const window of windows) {
-    const split = window.label?.indexOf(" · ") ?? -1;
-    if (split <= 0) return null;
-    const pool = window.label!.slice(0, split).trim();
+    const pool = antigravityPoolForWindow(window.id)?.name;
     if (!pool) return null;
     const list = byPool.get(pool);
     if (list) list.push(window);
@@ -93,14 +92,14 @@ export function roomAccounts(
     const pools =
       a.provider === "antigravity" ? splitPools(usage.windows) : null;
     if (pools) {
-      return pools.map(([pool, windows], index) => ({
+      return pools.map(([pool, windows]) => ({
         key: `${a.provider}:${a.id}:${pool}`,
         provider: a.provider,
         id: a.id,
         name: several ? `${a.label} · ${pool}` : pool,
         pool,
         tanks: toTanks(windows, now, usage.activeHours),
-        resets: index === 0 ? (usage.resets ?? null) : null,
+        resets: null,
       }));
     }
     return [

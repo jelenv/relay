@@ -64,9 +64,11 @@ and invalidates its model catalog.
 Relay reads Antigravity usage through the official CLI's `agy usage --json`
 subcommand (Antigravity CLI 1.5.22 and newer) rather than calling Google's
 internal Cloud Code APIs directly. Each check copies the profile's saved OAuth
-token into an isolated temporary home directory with file-based token storage
-and auto-updates disabled, then deletes the temporary directory once the check
-completes.
+token into a private per-account usage home under Relay's data directory (so
+the CLI keeps a stable installation ID without touching `~/.gemini/antigravity-cli/`)
+with file-based token storage and auto-updates disabled, then deletes the
+copied token as soon as the check ends (and sweeps any leftover copies at
+startup).
 
 Gemini and the shared Claude/GPT pool retain separate labels, percentages and
 reset times. The composer ring scopes to the picked model's pool while its

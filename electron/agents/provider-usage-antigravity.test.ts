@@ -1,14 +1,23 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SESSION_MS, type ProviderUsage } from "../../shared/provider-usage";
+import type { ApiContext } from "../api/context";
 
-const readAntigravityUsage = vi.fn<() => Promise<ProviderUsage>>();
+const readAntigravityUsage =
+  vi.fn<(home: string, account: string) => Promise<ProviderUsage>>();
 
 vi.mock("./antigravity/usage", () => ({
-  readAntigravityUsage: () => readAntigravityUsage(),
+  readAntigravityUsage: (home: string, account: string) =>
+    readAntigravityUsage(home, account),
+  sweepAntigravityUsageTokens: async () => {},
+}));
+
+vi.mock("./accounts", () => ({
+  accountHome: (_provider: string, account: string) => `/profiles/${account}`,
 }));
 
 const { clearProviderUsage, readProviderUsage } =
   await import("./provider-usage");
+const { accountHandlers } = await import("../api/accounts");
 
 const sample = (usedPercent: number): ProviderUsage => ({
   provider: "antigravity",
@@ -30,36 +39,70 @@ beforeEach(() => {
   clearProviderUsage("antigravity");
 });
 
-describe("antigravity provider usage cache", () => {
-  it("caches readings, forces refresh on demand, and discards late in-flight reads after sign-in/out", async () => {
-    readAntigravityUsage.mockResolvedValueOnce(sample(10));
-    const first = await readProviderUsage("antigravity");
-    const cached = await readProviderUsage("antigravity");
-    expect(first.windows[0]?.usedPercent).toBe(10);
-    expect(cached.windows[0]?.usedPercent).toBe(10);
-    expect(readAntigravityUsage).toHaveBeenCalledTimes(1);
+describe("antigravity usage caching and account lifecycle invalidation", () => {
+  it("clears cached limits when accountHandlers removes an account or finishes sign-in, and discards late in-flight reads", async () => {
+    let onSignedInListener: ((provider: string) => void) | undefined;
+    const removed: [string, string][] = [];
+    const handlers = accountHandlers({
+      agentAccounts: {
+        onSignedIn: (listener: (provider: string) => void) => {
+          onSignedInListener = listener;
+        },
+        remove: async (provider: string, id: string) => {
+          removed.push([provider, id]);
+        },
+      },
+      agentUpdates: { check: async () => {} },
+      projectChats: {},
+    } as unknown as ApiContext);
 
-    // An in-flight read started under an earlier login must not poison the cache after clearProviderUsage.
+    // Populate both "default" and "work" accounts.
+    readAntigravityUsage
+      .mockResolvedValueOnce(sample(10))
+      .mockResolvedValueOnce(sample(25));
+    expect(
+      (await readProviderUsage("antigravity", false, "default")).windows[0]
+        ?.usedPercent,
+    ).toBe(10);
+    expect(
+      (await readProviderUsage("antigravity", false, "work")).windows[0]
+        ?.usedPercent,
+    ).toBe(25);
+    expect(readAntigravityUsage).toHaveBeenCalledWith(
+      "/profiles/default",
+      "default",
+    );
+    expect(readAntigravityUsage).toHaveBeenCalledWith("/profiles/work", "work");
+
+    // Removing "work" clears only "work", leaving "default" cached.
+    await handlers.removeAgentAccount(["antigravity", "work"]);
+    expect(removed).toEqual([["antigravity", "work"]]);
+    expect(
+      (await readProviderUsage("antigravity", false, "default")).windows[0]
+        ?.usedPercent,
+    ).toBe(10);
+    expect(readAntigravityUsage).toHaveBeenCalledTimes(2);
+
+    // A late in-flight read started before sign-in must not poison the cache after onSignedIn fires.
     let resolveStale!: (value: ProviderUsage) => void;
     readAntigravityUsage.mockReturnValueOnce(
       new Promise((resolve) => {
         resolveStale = resolve;
       }),
     );
-    const stalePromise = readProviderUsage("antigravity", true);
+    const stalePromise = readProviderUsage("antigravity", true, "default");
 
-    clearProviderUsage("antigravity");
+    onSignedInListener?.("antigravity");
     readAntigravityUsage.mockResolvedValueOnce(sample(40));
-    const freshPromise = readProviderUsage("antigravity");
+    const freshPromise = readProviderUsage("antigravity", false, "default");
 
     resolveStale(sample(99));
     await stalePromise;
-    const fresh = await freshPromise;
-    expect(fresh.windows[0]?.usedPercent).toBe(40);
-
-    // Subsequent read hits the fresh cache (40), not the late stale read (99).
-    const after = await readProviderUsage("antigravity");
-    expect(after.windows[0]?.usedPercent).toBe(40);
-    expect(readAntigravityUsage).toHaveBeenCalledTimes(3);
+    expect((await freshPromise).windows[0]?.usedPercent).toBe(40);
+    expect(
+      (await readProviderUsage("antigravity", false, "default")).windows[0]
+        ?.usedPercent,
+    ).toBe(40);
+    expect(readAntigravityUsage).toHaveBeenCalledTimes(4);
   });
 });
