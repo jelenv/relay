@@ -14,11 +14,7 @@ import {
   SESSION_MS,
   WEEK_MS,
 } from "../../../shared/provider-usage";
-import {
-  mapAntigravityUsage,
-  probeAntigravityUsage,
-  sweepAntigravityUsageTokens,
-} from "./usage";
+import { probeAntigravityUsage, sweepAntigravityUsageTokens } from "./usage";
 
 const dirs: string[] = [];
 
@@ -62,20 +58,12 @@ const savedToken = (refresh = "refresh-a") => ({
   },
 });
 
-const usagePayload = (
-  groups: {
-    name: string;
-    buckets: {
-      id: string;
-      window: string;
-      remaining_fraction: number;
-      reset_time?: string;
-      disabled?: boolean;
-    }[];
-  }[],
-) => ({ status: "SUCCESS", command: { name: "usage", data: { groups } } });
+const usagePayload = (groups: unknown[]) => ({
+  status: "SUCCESS",
+  command: { name: "usage", data: { groups } },
+});
 
-// Recorded from `agy usage --json` 1.5.25.
+// Recorded from `agy usage --json` 1.5.25, plus disabled/unknown/rolling edge buckets.
 const SAMPLE_OUTPUT = usagePayload([
   {
     name: "Claude and GPT models",
@@ -89,8 +77,8 @@ const SAMPLE_OUTPUT = usagePayload([
       {
         id: "3p-5h",
         window: "5h",
-        remaining_fraction: 0.9,
-        reset_time: "2026-12-07T12:16:43Z",
+        remaining_fraction: 1,
+        reset_time: "2026-12-07T17:00:00Z",
       },
     ],
   },
@@ -109,11 +97,18 @@ const SAMPLE_OUTPUT = usagePayload([
         remaining_fraction: 0,
         reset_time: "2026-12-07T12:16:43Z",
       },
+      {
+        id: "gemini-disabled",
+        window: "weekly",
+        disabled: true,
+        remaining_fraction: 0.5,
+      },
+      { id: "gemini-other", window: "daily", remaining_fraction: 0.5 },
     ],
   },
 ]);
 
-/** Writes a cross-platform Node script that plays the `agy` CLI. */
+/** Cross-platform fake `agy` script executed through Node. */
 async function makeFakeAgy(body: string, version = "1.5.22") {
   const dir = await makeTempDir("relay-agy-bin-");
   const script = join(dir, "fake-agy.mjs");
@@ -121,89 +116,8 @@ async function makeFakeAgy(body: string, version = "1.5.22") {
   return { version, command: process.execPath, args: [script] };
 }
 
-describe("mapAntigravityUsage", () => {
-  it("groups Gemini ahead of Claude & GPT, shortest cadence first, and drops epoch resets", () => {
-    expect(mapAntigravityUsage(JSON.stringify(SAMPLE_OUTPUT))).toEqual([
-      {
-        id: "gemini-5h",
-        label: "Gemini · 5h",
-        kind: "session",
-        usedPercent: 100,
-        resetsAt: Date.parse("2026-12-07T12:16:43Z"),
-        periodMs: SESSION_MS,
-      },
-      {
-        id: "gemini-weekly",
-        label: "Gemini · Weekly",
-        kind: "weekly",
-        usedPercent: expect.closeTo(57, 5),
-        resetsAt: Date.parse("2026-12-12T21:56:28Z"),
-        periodMs: WEEK_MS,
-      },
-      {
-        id: "3p-5h",
-        label: "Claude & GPT · 5h",
-        kind: "session",
-        usedPercent: expect.closeTo(10, 5),
-        resetsAt: Date.parse("2026-12-07T12:16:43Z"),
-        periodMs: SESSION_MS,
-      },
-      {
-        id: "3p-weekly",
-        label: "Claude & GPT · Weekly",
-        kind: "weekly",
-        usedPercent: 0,
-        resetsAt: null,
-        periodMs: WEEK_MS,
-      },
-    ]);
-  });
-
-  it("drops disabled buckets, unknown windows, rolling resets on untouched pools, and invalid payloads", () => {
-    const payload = usagePayload([
-      {
-        name: "Gemini Models",
-        buckets: [
-          {
-            id: "gemini-5h",
-            window: "5h",
-            remaining_fraction: 1,
-            reset_time: "2026-12-07T17:00:00Z",
-          },
-          {
-            id: "gemini-disabled",
-            window: "weekly",
-            disabled: true,
-            remaining_fraction: 0.5,
-          },
-          { id: "gemini-other", window: "daily", remaining_fraction: 0.5 },
-        ],
-      },
-    ]);
-    expect(mapAntigravityUsage(JSON.stringify(payload))).toEqual([
-      {
-        id: "gemini-5h",
-        label: "Gemini · 5h",
-        kind: "session",
-        usedPercent: 0,
-        resetsAt: null,
-        periodMs: SESSION_MS,
-      },
-    ]);
-    expect(mapAntigravityUsage("not json")).toBeNull();
-    expect(
-      mapAntigravityUsage(
-        JSON.stringify({
-          status: "ERROR",
-          command: { name: "usage", data: { groups: [] } },
-        }),
-      ),
-    ).toBeNull();
-  });
-});
-
 describe("probeAntigravityUsage", () => {
-  it("isolates HOME/USERPROFILE, strips ambient Google vars, keeps persistent state, and deletes copied token", async () => {
+  it("isolates HOME/USERPROFILE, strips ambient Google vars, maps and sorts pools, keeps persistent state, and deletes copied token", async () => {
     const home = await makeProfile({
       token: savedToken(),
       authType: "oauth-personal",
@@ -241,23 +155,59 @@ describe("probeAntigravityUsage", () => {
       },
     });
 
-    expect(providerUsageSchema.parse(result).windows).toHaveLength(4);
-    expect(result.message).toBeNull();
+    expect(providerUsageSchema.parse(result)).toEqual({
+      provider: "antigravity",
+      message: null,
+      windows: [
+        {
+          id: "gemini-5h",
+          label: "Gemini · 5h",
+          kind: "session",
+          usedPercent: 100,
+          resetsAt: Date.parse("2026-12-07T12:16:43Z"),
+          periodMs: SESSION_MS,
+        },
+        {
+          id: "gemini-weekly",
+          label: "Gemini · Weekly",
+          kind: "weekly",
+          usedPercent: expect.closeTo(57, 5),
+          resetsAt: Date.parse("2026-12-12T21:56:28Z"),
+          periodMs: WEEK_MS,
+        },
+        {
+          id: "3p-5h",
+          label: "Claude & GPT · 5h",
+          kind: "session",
+          usedPercent: 0,
+          resetsAt: null,
+          periodMs: SESSION_MS,
+        },
+        {
+          id: "3p-weekly",
+          label: "Claude & GPT · Weekly",
+          kind: "weekly",
+          usedPercent: 0,
+          resetsAt: null,
+          periodMs: WEEK_MS,
+        },
+      ],
+    });
 
     const captured = JSON.parse(await readFile(capturePath, "utf8"));
-    expect(captured.argv).toEqual(["usage", "--json"]);
-    expect(captured.home).toBe(usageHome);
-    expect(captured.userProfile).toBe(usageHome);
-    expect(captured.forceFile).toBe("1");
-    expect(captured.disableUpdate).toBe("true");
-    expect(captured.token).toEqual(savedToken());
-
+    expect(captured).toMatchObject({
+      argv: ["usage", "--json"],
+      home: usageHome,
+      userProfile: usageHome,
+      forceFile: "1",
+      disableUpdate: "true",
+      token: savedToken(),
+    });
     const upperKeys = new Set(
       captured.envKeys.map((k: string) => k.toUpperCase()),
     );
-    expect(upperKeys.has("GEMINI_HOME")).toBe(false);
-    expect(upperKeys.has("GEMINI_API_KEY")).toBe(false);
-    expect(upperKeys.has("GOOGLE_API_KEY")).toBe(false);
+    for (const stripped of ["GEMINI_HOME", "GEMINI_API_KEY", "GOOGLE_API_KEY"])
+      expect(upperKeys.has(stripped)).toBe(false);
     expect(
       captured.envKeys.filter((k: string) => k.toUpperCase() === "USERPROFILE"),
     ).toEqual(["USERPROFILE"]);
@@ -282,104 +232,87 @@ describe("probeAntigravityUsage", () => {
     ).toEqual(savedToken());
   });
 
-  it("skips spawning for non-Google auth, older CLI versions, missing CLI, and signed-out profiles", async () => {
-    const markerDir = await makeTempDir("relay-agy-nospawn-");
-    const marker = join(markerDir, "ran");
+  it("skips spawning for non-Google auth, signed-out profiles, missing CLI, and CLI older than 1.5.22", async () => {
+    const marker = join(await makeTempDir("relay-agy-nospawn-"), "ran");
     const cli = await makeFakeAgy(
       `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(marker)}, "ran");`,
     );
-
-    const apiKeyHome = await makeProfile({
-      authType: "gemini-api-key",
-      token: savedToken(),
-    });
-    expect(
-      (await probeAntigravityUsage(apiKeyHome, { installed: async () => cli }))
-        .message,
-    ).toContain("Google sign-in");
-
-    const signedOutHome = await makeProfile({ authType: "oauth-personal" });
-    expect(
-      (
-        await probeAntigravityUsage(signedOutHome, {
-          installed: async () => cli,
-        })
-      ).message,
-    ).toContain("Sign in");
-
-    const signedInHome = await makeProfile({
-      authType: "oauth-personal",
-      token: savedToken(),
-    });
-    expect(
-      (
-        await probeAntigravityUsage(signedInHome, {
-          installed: async () => undefined,
-        })
-      ).message,
-    ).toContain("Settings → Agents");
-
-    expect(
-      (
-        await probeAntigravityUsage(signedInHome, {
-          installed: async () => ({ ...cli, version: "1.5.21" }),
-        })
-      ).message,
-    ).toContain("1.5.22");
-
+    const cases = [
+      {
+        home: await makeProfile({
+          authType: "gemini-api-key",
+          token: savedToken(),
+        }),
+        installed: cli,
+        expected: "Google sign-in",
+      },
+      {
+        home: await makeProfile({ authType: "oauth-personal" }),
+        installed: cli,
+        expected: "Sign in",
+      },
+      {
+        home: await makeProfile({
+          authType: "oauth-personal",
+          token: savedToken(),
+        }),
+        installed: undefined,
+        expected: "Settings → Agents",
+      },
+      {
+        home: await makeProfile({
+          authType: "oauth-personal",
+          token: savedToken(),
+        }),
+        installed: { ...cli, version: "1.5.21" },
+        expected: "1.5.22",
+      },
+    ];
+    for (const c of cases) {
+      const res = await probeAntigravityUsage(c.home, {
+        installed: async () => c.installed,
+      });
+      expect(res.message).toContain(c.expected);
+    }
     await expect(stat(marker)).rejects.toThrow();
   });
 
   it("classifies CLI errors and timeouts without touching saved credentials", async () => {
     const home = await makeProfile({ token: savedToken() });
     const usageHome = await makeTempDir("relay-agy-errors-");
-
-    const signedOutCli = await makeFakeAgy(
-      `process.stderr.write("Error: Please sign in to view account usage.\\n"); process.exit(1);`,
-    );
-    expect(
-      (
-        await probeAntigravityUsage(home, {
-          installed: async () => signedOutCli,
-          usageHome,
-        })
-      ).message,
-    ).toContain("Sign in");
-
-    const oldCli = await makeFakeAgy(
-      `process.stderr.write('Error: unexpected argument "usage".\\n'); process.exit(1);`,
-      "custom-dev",
-    );
-    expect(
-      (
-        await probeAntigravityUsage(home, {
-          installed: async () => oldCli,
-          usageHome,
-        })
-      ).message,
-    ).toContain("1.5.22");
-
-    const badJsonCli = await makeFakeAgy(`process.stdout.write("not json");`);
-    expect(
-      (
-        await probeAntigravityUsage(home, {
-          installed: async () => badJsonCli,
-          usageHome,
-        })
-      ).message,
-    ).toContain("Refresh");
-
-    const hangCli = await makeFakeAgy(`setTimeout(() => {}, 30000);`);
-    expect(
-      (
-        await probeAntigravityUsage(home, {
-          installed: async () => hangCli,
-          usageHome,
-          timeoutMs: 150,
-        })
-      ).message,
-    ).toContain("Refresh");
-
+    const cases = [
+      {
+        body: `process.stderr.write("Error: Please sign in to view account usage.\\n"); process.exit(1);`,
+        expected: "Sign in",
+      },
+      {
+        body: `process.stderr.write('Error: unexpected argument "usage".\\n'); process.exit(1);`,
+        version: "custom-dev",
+        expected: "1.5.22",
+      },
+      {
+        body: `process.stdout.write("not json");`,
+        expected: "Refresh",
+      },
+      {
+        body: `process.stdout.write('{"status":"ERROR","command":{"name":"usage","data":{"groups":[]}}}');`,
+        expected: "Refresh",
+      },
+      {
+        body: `setTimeout(() => {}, 30000);`,
+        timeoutMs: 150,
+        expected: "Refresh",
+      },
+    ];
+    for (const c of cases) {
+      const cli = await makeFakeAgy(c.body, c.version);
+      const res = await probeAntigravityUsage(home, {
+        installed: async () => cli,
+        usageHome,
+        timeoutMs: c.timeoutMs,
+      });
+      expect(res.message).toContain(c.expected);
+    }
     await expect(
       stat(join(home, "antigravity-acp", "antigravity-oauth-token")),
     ).resolves.toBeDefined();
@@ -395,7 +328,7 @@ describe("probeAntigravityUsage", () => {
     ).rejects.toThrow();
   });
 
-  it("discards a stale read when the profile signs out or switches accounts mid-read", async () => {
+  it("discards a stale read on mid-read sign-out and retries once on account switch", async () => {
     const home = await makeProfile({ token: savedToken("first") });
     const tokenPath = join(home, "antigravity-acp", "antigravity-oauth-token");
 
@@ -440,8 +373,7 @@ describe("probeAntigravityUsage", () => {
       installed: async () => switchCli,
     });
     expect(await readFile(countFile, "utf8")).toBe("2");
-    expect(afterSwitch.windows).toHaveLength(1);
-    expect(afterSwitch.windows[0]!.usedPercent).toBeCloseTo(25, 5);
+    expect(afterSwitch.windows.map((w) => w.usedPercent)).toEqual([25]);
   });
 
   it("sweeps leftover copied usage tokens at startup without removing persistent CLI state", async () => {

@@ -107,7 +107,7 @@ const usageTokenPath = (usageHome: string) =>
  * Maps `agy usage --json` stdout into Relay windows. Returns `null` when the
  * output isn't a successful usage payload (as opposed to an empty quota list).
  */
-export function mapAntigravityUsage(stdout: string): UsageWindow[] | null {
+function mapAntigravityUsage(stdout: string): UsageWindow[] | null {
   let raw: unknown;
   try {
     raw = JSON.parse(stdout.trim());

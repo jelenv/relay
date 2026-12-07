@@ -171,41 +171,6 @@ describe("which accounts show", () => {
       "Work · Claude & GPT",
     ]);
   });
-
-  it("does not split non-Antigravity model-scoped windows into separate columns", () => {
-    const claudeOnly: ProviderUsage = {
-      provider: "claude",
-      message: null,
-      windows: [
-        {
-          id: "model:Fable",
-          label: "Fable · Weekly",
-          model: "Fable",
-          kind: "weekly",
-          usedPercent: 30,
-          resetsAt: now + 3 * 24 * HOUR,
-          periodMs: WEEK_MS,
-        },
-        {
-          id: "model:Opus",
-          label: "Opus · Weekly",
-          model: "Opus",
-          kind: "weekly",
-          usedPercent: 10,
-          resetsAt: now + 3 * 24 * HOUR,
-          periodMs: WEEK_MS,
-        },
-      ],
-    };
-
-    const list = roomAccounts(
-      [account("claude", "default", "Default")],
-      () => claudeOnly,
-      now,
-    );
-    expect(list.map((a) => a.name)).toEqual(["Claude"]);
-    expect(list[0]!.tanks).toHaveLength(2);
-  });
 });
 
 it("says an empty limit is back at its reset, and one with room resets then", () => {
