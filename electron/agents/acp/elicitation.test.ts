@@ -18,30 +18,20 @@ it("answers a yes-or-no field with a boolean, as its schema asks", () => {
 });
 
 it("folds Antigravity's qN_other fields into single and multi-select questions and orders q1..q10 numerically", () => {
-  const other = {
+  const other = { type: "string", title: "Other" };
+  const single = (title: string, opts: string[]) => ({
     type: "string",
-    title: "Other",
-    description: "Optional free-form answer",
-  };
+    title,
+    oneOf: opts.map((label, i) => ({ const: String(i + 1), title: label })),
+  });
   const questions = formQuestions({
     mode: "form",
     message: "The agent has 3 questions.",
     requestedSchema: {
       properties: {
-        q1: {
-          type: "string",
-          title: "Deploy target?",
-          oneOf: [
-            { const: "1", title: "staging" },
-            { const: "2", title: "production" },
-          ],
-        },
+        q1: single("Deploy target?", ["staging", "production"]),
         q1_other: other,
-        q10: {
-          type: "string",
-          title: "Ship it?",
-          oneOf: [{ const: "1", title: "Yes" }],
-        },
+        q10: single("Ship it?", ["Yes"]),
         q10_other: other,
         q2: {
           type: "array",
@@ -72,10 +62,9 @@ it("folds Antigravity's qN_other fields into single and multi-select questions a
     q2_other: "Fuzzing",
     q10: "1",
   });
-});
 
-it("does not fold a companion _other field when its base is not a choice field", () => {
-  const questions = formQuestions({
+  // A companion _other field stays separate when its base is not a choice field.
+  const nonChoice = formQuestions({
     mode: "form",
     message: "Confirm",
     requestedSchema: {
@@ -85,8 +74,7 @@ it("does not fold a companion _other field when its base is not a choice field",
       },
     },
   })!;
-
-  expect(questions.map((q) => q.question.id)).toEqual([
+  expect(nonChoice.map((q) => q.question.id)).toEqual([
     "confirm",
     "confirm_other",
   ]);

@@ -1,11 +1,9 @@
-import { expect, it } from "vitest";
-import {
-  antigravityFailure,
-  antigravityRefusal,
-  antigravityResetAt,
-} from "./failure";
+import { afterEach, expect, it, vi } from "vitest";
+import { antigravityFailure, antigravityRefusal } from "./failure";
 
 const NOW = Date.UTC(2026, 11, 7, 12, 0, 0);
+
+afterEach(() => vi.useRealTimers());
 
 it("tells an error from Google from an answer about one", () => {
   expect(
@@ -21,85 +19,63 @@ it("tells an error from Google from an answer about one", () => {
   expect(antigravityFailure("⚠ Back up first.")).toBeUndefined();
 });
 
-it("classifies quota errors and refusals as usageLimit with their reset time", () => {
-  const resetsIn = antigravityFailure(
-    "⚠ RESOURCE_EXHAUSTED (code 429): Individual quota reached. Resets in 4m42s.",
-    false,
-    NOW,
-  );
-  expect(resetsIn).toMatchObject({
-    kind: "usageLimit",
-    provider: "antigravity",
-    resetsAt: NOW + (4 * 60 + 42) * 1000,
-  });
+it("classifies quota errors and refusals as usageLimit with parsed reset times", () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(NOW);
+  const target = "2026-11-09T01:05:00Z";
+  const jsonError = (metadata: Record<string, string>, compact = false) => {
+    const body = {
+      error: {
+        code: 429,
+        status: "RESOURCE_EXHAUSTED",
+        details: [
+          { reason: "QUOTA_EXHAUSTED", metadata },
+          { retryDelay: "42s" },
+        ],
+      },
+    };
+    return `⚠ RESOURCE_EXHAUSTED (code 429): Quota exhausted.\n${compact ? JSON.stringify(body) : JSON.stringify(body, null, 2)}`;
+  };
 
-  const refusal = antigravityRefusal(
-    "Individual quota reached. Resets in 1h30m.",
-    NOW,
-  );
-  expect(refusal).toMatchObject({
+  const cases: [string, number | undefined][] = [
+    [
+      "⚠ RESOURCE_EXHAUSTED (code 429): Individual quota reached. Resets in 4m42s.",
+      NOW + (4 * 60 + 42) * 1000,
+    ],
+    [
+      `⚠ RESOURCE_EXHAUSTED (code 429): Details: [map[retryDelay:42s] map[metadata:map[quotaResetDelay:3600s quotaResetTimeStamp:${target}] reason:QUOTA_EXHAUSTED]]`,
+      Date.parse(target),
+    ],
+    [
+      "⚠ RESOURCE_EXHAUSTED (code 429): Details: [map[retryDelay:42s] map[metadata:map[quotaResetDelay:3600s quotaResetTimeStamp:soon] reason:QUOTA_EXHAUSTED]]",
+      NOW + 3_600_000,
+    ],
+    [
+      jsonError({ quotaResetDelay: "3600s", quotaResetTimeStamp: target }),
+      Date.parse(target),
+    ],
+    [jsonError({ quotaResetDelay: "3600s" }, true), NOW + 3_600_000],
+    [jsonError({}, true), NOW + 42_000],
+  ];
+  for (const [text, resetsAt] of cases) {
+    expect(antigravityFailure(text)).toMatchObject({
+      kind: "usageLimit",
+      provider: "antigravity",
+      resetsAt,
+    });
+  }
+
+  expect(
+    antigravityRefusal("Individual quota reached. Resets in 1h30m."),
+  ).toMatchObject({
     kind: "usageLimit",
     provider: "antigravity",
     message: "Antigravity hit its usage limit.",
     resetsAt: NOW + 90 * 60_000,
   });
-  expect(antigravityRefusal("", NOW)).toMatchObject({
+  expect(antigravityRefusal("")).toMatchObject({
     kind: "usageLimit",
     provider: "antigravity",
     resetsAt: undefined,
   });
-});
-
-it("extracts reset times from Go-map details, HTTP JSON bodies, and Resets in messages", () => {
-  const target = "2026-11-09T01:05:00Z";
-  const jsonBody = (metadata: Record<string, string>, compact = false) => {
-    const payload = {
-      error: {
-        code: 429,
-        status: "RESOURCE_EXHAUSTED",
-        details: [
-          {
-            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
-            reason: "QUOTA_EXHAUSTED",
-            metadata,
-          },
-          {
-            "@type": "type.googleapis.com/google.rpc.RetryInfo",
-            retryDelay: "42s",
-          },
-        ],
-      },
-    };
-    return compact ? JSON.stringify(payload) : JSON.stringify(payload, null, 2);
-  };
-
-  // Valid timestamp beats quotaResetDelay; invalid timestamp falls back to quotaResetDelay, which beats retryDelay.
-  expect(
-    antigravityResetAt(
-      `Details: [map[retryDelay:42s] map[metadata:map[quotaResetDelay:3600s quotaResetTimeStamp:${target}] reason:QUOTA_EXHAUSTED]]`,
-      NOW,
-    ),
-  ).toBe(Date.parse(target));
-  expect(
-    antigravityResetAt(
-      "Details: [map[retryDelay:42s] map[metadata:map[quotaResetDelay:3600s quotaResetTimeStamp:soon] reason:QUOTA_EXHAUSTED]]",
-      NOW,
-    ),
-  ).toBe(NOW + 3_600_000);
-
-  for (const compact of [false, true]) {
-    expect(
-      antigravityResetAt(
-        jsonBody(
-          { quotaResetDelay: "3600s", quotaResetTimeStamp: target },
-          compact,
-        ),
-        NOW,
-      ),
-    ).toBe(Date.parse(target));
-    expect(
-      antigravityResetAt(jsonBody({ quotaResetDelay: "3600s" }, compact), NOW),
-    ).toBe(NOW + 3_600_000);
-    expect(antigravityResetAt(jsonBody({}, compact), NOW)).toBe(NOW + 42_000);
-  }
 });

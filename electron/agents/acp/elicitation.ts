@@ -37,25 +37,21 @@ const MAX_KEY = 200;
 const CUSTOM_SUFFIXES = ["_custom", "_other"] as const;
 const NUMBERED_QUESTION = /^q\d+$/;
 
-function isFreeformString(field: AcpFormField | undefined) {
-  return field?.type === "string" && !choicesOf(field);
-}
-
-function isChoiceField(field: AcpFormField | undefined) {
-  return (
-    (field?.type === "string" && !!choicesOf(field)) ||
-    (field?.type === "array" && !!choicesOf(field.items))
-  );
-}
-
 function customKeyFor(
   key: string,
   properties: Record<string, AcpFormField>,
 ): string | undefined {
-  if (!isChoiceField(properties[key])) return undefined;
-  return CUSTOM_SUFFIXES.map((suffix) => `${key}${suffix}`).find((candidate) =>
-    isFreeformString(properties[candidate]),
-  );
+  const field = properties[key];
+  const isChoice =
+    (field?.type === "string" && !!choicesOf(field)) ||
+    (field?.type === "array" && !!choicesOf(field.items));
+  if (!isChoice) return undefined;
+  for (const suffix of CUSTOM_SUFFIXES) {
+    const candidate = `${key}${suffix}`;
+    const companion = properties[candidate];
+    if (companion?.type === "string" && !choicesOf(companion)) return candidate;
+  }
+  return undefined;
 }
 
 function choicesOf(field: Partial<AcpFormField> | null | undefined) {
@@ -185,16 +181,17 @@ export function formQuestions(
 ): FormQuestion[] | undefined {
   const properties = request.requestedSchema?.properties;
   if (request.mode !== "form" || !properties) return;
+  const propertyKeys = Object.keys(properties);
   const customByKey = new Map<string, string>();
   const folded = new Set<string>();
-  for (const key of Object.keys(properties)) {
+  for (const key of propertyKeys) {
     const custom = customKeyFor(key, properties);
     if (custom) {
       customByKey.set(key, custom);
       folded.add(custom);
     }
   }
-  const visible = Object.keys(properties).filter((key) => !folded.has(key));
+  const visible = propertyKeys.filter((key) => !folded.has(key));
   // Antigravity sends `q1`..`qN` keys in lexical order (`q1`, `q10`, `q2`).
   const keys = visible.every((key) => NUMBERED_QUESTION.test(key))
     ? [...visible].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)))
