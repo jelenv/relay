@@ -30,8 +30,33 @@ export type QuestionRow = (
 const MAX_QUESTIONS = 30;
 const MAX_KEY = 200;
 
-/** OpenCode lets a choice take the user's own words through a `<key>_custom` text field beside it. */
-const customKey = (key: string) => `${key}_custom`;
+/**
+ * OpenCode (`<key>_custom`) and Antigravity (`<key>_other`) let a choice take
+ * the user's own words through a companion free-form text field beside it.
+ */
+const CUSTOM_SUFFIXES = ["_custom", "_other"] as const;
+const NUMBERED_QUESTION = /^q\d+$/;
+
+function isFreeformString(field: AcpFormField | undefined) {
+  return field?.type === "string" && !choicesOf(field);
+}
+
+function isChoiceField(field: AcpFormField | undefined) {
+  return (
+    (field?.type === "string" && !!choicesOf(field)) ||
+    (field?.type === "array" && !!choicesOf(field.items))
+  );
+}
+
+function customKeyFor(
+  key: string,
+  properties: Record<string, AcpFormField>,
+): string | undefined {
+  if (!isChoiceField(properties[key])) return undefined;
+  return CUSTOM_SUFFIXES.map((suffix) => `${key}${suffix}`).find((candidate) =>
+    isFreeformString(properties[candidate]),
+  );
+}
 
 function choicesOf(field: Partial<AcpFormField> | null | undefined) {
   const titled = field?.oneOf ?? field?.anyOf;
@@ -160,16 +185,27 @@ export function formQuestions(
 ): FormQuestion[] | undefined {
   const properties = request.requestedSchema?.properties;
   if (request.mode !== "form" || !properties) return;
-  const folded = (key: string) =>
-    key.endsWith("_custom") && key.slice(0, -"_custom".length) in properties;
-  const keys = Object.keys(properties).filter((key) => !folded(key));
+  const customByKey = new Map<string, string>();
+  const folded = new Set<string>();
+  for (const key of Object.keys(properties)) {
+    const custom = customKeyFor(key, properties);
+    if (custom) {
+      customByKey.set(key, custom);
+      folded.add(custom);
+    }
+  }
+  const visible = Object.keys(properties).filter((key) => !folded.has(key));
+  // Antigravity sends `q1`..`qN` keys in lexical order (`q1`, `q10`, `q2`).
+  const keys = visible.every((key) => NUMBERED_QUESTION.test(key))
+    ? [...visible].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)))
+    : visible;
   if (!keys.length || keys.length > MAX_QUESTIONS) return;
   if (keys.some((key) => key.length > MAX_KEY)) return;
   const questions = keys.map((key) =>
     fieldQuestion(
       key,
       properties[key]!,
-      customKey(key) in properties ? customKey(key) : undefined,
+      customByKey.get(key),
       request.message ?? "",
     ),
   );
