@@ -61,26 +61,30 @@ and invalidates its model catalog.
 
 ## Quotas
 
-Relay reads Antigravity usage through the official CLI's `agy usage --json`
-subcommand (Antigravity CLI 1.5.22 and newer) rather than calling Google's
-internal Cloud Code APIs directly. Each check copies the profile's saved OAuth
-token into a private per-account usage home under Relay's data directory (so
-the CLI keeps a stable installation ID without touching `~/.gemini/antigravity-cli/`)
-with file-based token storage and auto-updates disabled, then deletes the
-copied token as soon as the check ends (and sweeps any leftover copies at
-startup).
+Relay reads Antigravity quotas through `agy usage --json` (CLI 1.5.22 and
+newer) instead of calling Google's internal Cloud Code endpoints directly.
 
-Gemini and the shared Claude/GPT pool retain separate labels, percentages and
-reset times. The composer ring scopes to the picked model's pool while its
-popup lists every reported pool, and the Usage page's "Room left now" chart
-splits independent pools into separate columns.
+Because `agy usage` ignores `GEMINI_HOME` and reads from
+`$HOME/.gemini/antigravity-cli`, Relay gives each account a private usage home
+under Relay's data folder. Each check copies the profile's OAuth token into
+that home with file-based token storage enabled and auto-updates off, runs the
+CLI, and deletes the copy as soon as it finishes. Keeping the usage home
+between checks lets the CLI reuse its installation ID without touching
+`~/.gemini/antigravity-cli`; any copy left behind by a crash is removed at
+startup.
 
-Only reported five-hour and weekly windows are shown. Untouched buckets without
-a reset (or with a Unix-epoch reset) are shown as not started instead of
-guessing a reset time. Readings are cached for five minutes and cleared when
-an account signs in, signs out, or is removed; mid-read login changes are
-discarded or retried so stale limits never land on a newer login. Saved Google
-credentials and API keys are never deleted by usage checks.
+Gemini and Claude/GPT quotas stay separate, with their own percentages and
+reset times. The composer ring tracks the pool for the picked model while its
+popup lists every pool. On the Usage page, "Room left now" gives each pool its
+own column, and account lists mark an account out only when every pool is
+spent.
+
+Only reported five-hour and weekly windows appear. Untouched pools with no
+reset (or a Unix-epoch reset) show as not started rather than guessing a time.
+Readings are cached for five minutes and cleared on sign-in, sign-out, account
+removal, or a CLI update. If the saved login changes mid-read, the stale
+reading is discarded or retried. Usage checks never delete saved Google
+credentials or API keys.
 
 ## Protocol limits and verification
 
@@ -93,4 +97,4 @@ Fixture integration tests cover account isolation, cancellation, compaction
 transactions, native choice responses, subagent batches and auth recovery.
 `tests/e2e/antigravity.spec.ts` checks the desktop's actual question, quota,
 compaction, planning and account flows. Phone model tests cover the shared
-choice IDs, quota labels and batch restrictions.
+choice IDs and batch restrictions.

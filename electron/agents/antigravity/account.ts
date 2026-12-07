@@ -12,7 +12,7 @@ export const antigravityHome = (env: NodeJS.ProcessEnv = process.env) =>
 export const appDataDir = "antigravity-acp";
 
 /** Where the CLI keeps the profile's Google sign-in. */
-export const antigravityTokenFile = (home: string) =>
+const tokenFile = (home: string) =>
   join(home, appDataDir, "antigravity-oauth-token");
 
 const settingsFile = (home: string) => join(home, appDataDir, "settings.json");
@@ -41,8 +41,9 @@ export async function usesGoogleSignIn(home: string) {
   return !method || method === "oauth-personal" || method === "oauth-business";
 }
 
-async function readTokenSnapshotFile(home: string) {
-  const path = antigravityTokenFile(home);
+/** The saved Google sign-in and raw file bytes from one read, retrying mid-write renewals. */
+export async function readSavedLoginSnapshot(home: string) {
+  const path = tokenFile(home);
   const info = await stat(path).catch(() => undefined);
   if (!info?.isFile() || info.size > 64_000) return undefined;
   const load = async () => {
@@ -57,13 +58,9 @@ async function readTokenSnapshotFile(home: string) {
     .catch(() => undefined);
 }
 
-/** The saved Google sign-in and raw file bytes from one read, retrying mid-write renewals. */
-export const readSavedLoginSnapshot = (home: string) =>
-  readTokenSnapshotFile(home);
-
 /** The profile's saved Google sign-in; the CLI rewrites it as it renews the access token. */
 export async function readSavedLogin(home: string) {
-  return (await readTokenSnapshotFile(home))?.login;
+  return (await readSavedLoginSnapshot(home))?.login;
 }
 
 /** Names a sign-in without its secrets; it stays the same as the access token is renewed. */

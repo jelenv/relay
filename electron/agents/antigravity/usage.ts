@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import type { Readable } from "node:stream";
 import { z } from "zod";
 import { compareVersions, parseVersion } from "../../../shared/agent-updates";
 import {
@@ -142,10 +143,10 @@ export function mapAntigravityUsage(stdout: string): UsageWindow[] | null {
   }
 
   return windows.sort((a, b) => {
-    const rankA = antigravityPoolForWindow(a.id)?.rank ?? 2;
-    const rankB = antigravityPoolForWindow(b.id)?.rank ?? 2;
-    if (rankA !== rankB) return rankA - rankB;
-    return a.periodMs - b.periodMs;
+    const rankDiff =
+      (antigravityPoolForWindow(a.id)?.rank ?? 2) -
+      (antigravityPoolForWindow(b.id)?.rank ?? 2);
+    return rankDiff || a.periodMs - b.periodMs;
   });
 }
 
@@ -165,17 +166,17 @@ function usageEnv(
   return env;
 }
 
-function appendCapped(
-  chunks: Buffer[],
-  bytes: { total: number },
-  chunk: Buffer,
-  limit: number,
-) {
-  const room = limit - bytes.total;
-  if (room <= 0) return;
-  const slice = chunk.byteLength > room ? chunk.subarray(0, room) : chunk;
-  chunks.push(slice);
-  bytes.total += slice.byteLength;
+function captureStream(stream: Readable | null, limit: number) {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  stream?.on("data", (chunk: Buffer) => {
+    const room = limit - total;
+    if (room <= 0) return;
+    const slice = chunk.byteLength > room ? chunk.subarray(0, room) : chunk;
+    chunks.push(slice);
+    total += slice.byteLength;
+  });
+  return () => Buffer.concat(chunks).toString("utf8");
 }
 
 function runUsageCli(
@@ -196,10 +197,8 @@ function runUsageCli(
         detached: process.platform !== "win32",
       },
     );
-    const stdoutChunks: Buffer[] = [];
-    const stderrChunks: Buffer[] = [];
-    const stdoutBytes = { total: 0 };
-    const stderrBytes = { total: 0 };
+    const stdout = captureStream(child.stdout, MAX_STDOUT_BYTES);
+    const stderr = captureStream(child.stderr, MAX_STDERR_BYTES);
     let timedOut = false;
     let settled = false;
     let stopping: Promise<void> | undefined;
@@ -210,12 +209,7 @@ function runUsageCli(
       settled = true;
       clearTimeout(timer);
       if (grace) clearTimeout(grace);
-      resolve({
-        code,
-        stdout: Buffer.concat(stdoutChunks).toString("utf8"),
-        stderr: Buffer.concat(stderrChunks).toString("utf8"),
-        timedOut,
-      });
+      resolve({ code, stdout: stdout(), stderr: stderr(), timedOut });
     };
 
     const timer = setTimeout(() => {
@@ -228,12 +222,6 @@ function runUsageCli(
       });
     }, timeoutMs);
 
-    child.stdout?.on("data", (chunk: Buffer) =>
-      appendCapped(stdoutChunks, stdoutBytes, chunk, MAX_STDOUT_BYTES),
-    );
-    child.stderr?.on("data", (chunk: Buffer) =>
-      appendCapped(stderrChunks, stderrBytes, chunk, MAX_STDERR_BYTES),
-    );
     child.once("error", () => finish(null));
     child.once("close", async (code) => {
       clearTimeout(timer);
@@ -278,10 +266,9 @@ async function runIsolatedProbe(
   const usageHome =
     persistentHome ??
     (await mkdtemp(join(tmpdir(), "relay-antigravity-usage-")));
-  const tokenDir = join(usageHome, ".gemini", "antigravity-cli");
   const copied = usageTokenPath(usageHome);
   try {
-    await mkdir(tokenDir, { recursive: true, mode: 0o700 });
+    await mkdir(dirname(copied), { recursive: true, mode: 0o700 });
     // Unlink first so a fresh 0o600 file is created even in a reused home.
     await rm(copied, { force: true }).catch(() => {});
     await writeFile(copied, tokenBytes, { mode: 0o600 });
@@ -310,7 +297,7 @@ export async function sweepAntigravityUsageTokens(root: string) {
 }
 
 /** Reads limits for one Antigravity profile through the official `agy usage --json` CLI. */
-export function createAntigravityUsageReader(
+export async function probeAntigravityUsage(
   home: string,
   {
     installed = () => currentAntigravity().catch(() => undefined),
@@ -323,54 +310,52 @@ export function createAntigravityUsageReader(
     baseEnv?: NodeJS.ProcessEnv;
     timeoutMs?: number;
   } = {},
-) {
-  return async (): Promise<ProviderUsage> => {
-    try {
-      if (!(await usesGoogleSignIn(home)))
-        return unavailable(GOOGLE_ONLY_MESSAGE);
-      const cli = await installed();
-      if (!cli) return unavailable(NOT_INSTALLED_MESSAGE);
-      const parsedVersion = parseVersion(cli.version);
-      if (
-        parsedVersion &&
-        compareVersions(parsedVersion, MIN_USAGE_VERSION) < 0
-      ) {
-        return unavailable(UPDATE_MESSAGE);
-      }
-
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const snapshot = await readSavedLoginSnapshot(home);
-        if (!snapshot) return unavailable(SIGN_IN_MESSAGE);
-        const fingerprint = loginFingerprint(snapshot.login);
-
-        const result = await runIsolatedProbe(cli, snapshot.bytes, {
-          persistentHome: usageHome,
-          baseEnv,
-          timeoutMs,
-        });
-
-        const after = await readSavedLogin(home);
-        if (!after) return unavailable(SIGN_IN_MESSAGE);
-        if (loginFingerprint(after) !== fingerprint) {
-          if (attempt === 0) continue;
-          return unavailable(FAILED_MESSAGE);
-        }
-
-        if (result.timedOut || result.code !== 0) return failureMessage(result);
-        const windows = mapAntigravityUsage(result.stdout);
-        if (windows === null) return unavailable(FAILED_MESSAGE);
-        if (!windows.length) return unavailable(EMPTY_MESSAGE);
-        return {
-          provider: "antigravity",
-          windows: windows.slice(0, 16),
-          message: null,
-        };
-      }
-      return unavailable(FAILED_MESSAGE);
-    } catch {
-      return unavailable(FAILED_MESSAGE);
+): Promise<ProviderUsage> {
+  try {
+    if (!(await usesGoogleSignIn(home)))
+      return unavailable(GOOGLE_ONLY_MESSAGE);
+    const cli = await installed();
+    if (!cli) return unavailable(NOT_INSTALLED_MESSAGE);
+    const parsedVersion = parseVersion(cli.version);
+    if (
+      parsedVersion &&
+      compareVersions(parsedVersion, MIN_USAGE_VERSION) < 0
+    ) {
+      return unavailable(UPDATE_MESSAGE);
     }
-  };
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const snapshot = await readSavedLoginSnapshot(home);
+      if (!snapshot) return unavailable(SIGN_IN_MESSAGE);
+      const fingerprint = loginFingerprint(snapshot.login);
+
+      const result = await runIsolatedProbe(cli, snapshot.bytes, {
+        persistentHome: usageHome,
+        baseEnv,
+        timeoutMs,
+      });
+
+      const after = await readSavedLogin(home);
+      if (!after) return unavailable(SIGN_IN_MESSAGE);
+      if (loginFingerprint(after) !== fingerprint) {
+        if (attempt === 0) continue;
+        return unavailable(FAILED_MESSAGE);
+      }
+
+      if (result.timedOut || result.code !== 0) return failureMessage(result);
+      const windows = mapAntigravityUsage(result.stdout);
+      if (windows === null) return unavailable(FAILED_MESSAGE);
+      if (!windows.length) return unavailable(EMPTY_MESSAGE);
+      return {
+        provider: "antigravity",
+        windows: windows.slice(0, 16),
+        message: null,
+      };
+    }
+  } catch {
+    return unavailable(FAILED_MESSAGE);
+  }
+  return unavailable(FAILED_MESSAGE);
 }
 
 export function readAntigravityUsage(
@@ -380,5 +365,5 @@ export function readAntigravityUsage(
   const root = antigravityRoot();
   const safeAccount = account.replace(/[^a-z0-9-]/gi, "_");
   const usageHome = root ? join(root, USAGE_HOME_DIR, safeAccount) : undefined;
-  return createAntigravityUsageReader(home, { usageHome })();
+  return probeAntigravityUsage(home, { usageHome });
 }

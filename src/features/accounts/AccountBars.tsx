@@ -19,22 +19,15 @@ export const meters = (usage: ProviderUsage | undefined, now = Date.now()) =>
 export function headroom(usage: ProviderUsage | undefined) {
   if (!usage?.windows.length) return null;
   const all = meters(usage);
-  if (usage.provider === "antigravity") {
-    const byPool = new Map<string, number>();
-    for (const meter of all) {
-      const pool = antigravityPoolForWindow(meter.id)?.name;
-      if (!pool) return Math.min(...all.map((m) => m.leftPercent));
-      const prev = byPool.get(pool);
-      byPool.set(
-        pool,
-        prev === undefined
-          ? meter.leftPercent
-          : Math.min(prev, meter.leftPercent),
-      );
-    }
-    if (byPool.size >= 2) return Math.max(...byPool.values());
+  const lowest = () => Math.min(...all.map((m) => m.leftPercent));
+  if (usage.provider !== "antigravity") return lowest();
+  const byPool = new Map<string, number>();
+  for (const meter of all) {
+    const pool = antigravityPoolForWindow(meter.id)?.name;
+    if (!pool) return lowest();
+    byPool.set(pool, Math.min(byPool.get(pool) ?? 100, meter.leftPercent));
   }
-  return Math.min(...all.map((m) => m.leftPercent));
+  return byPool.size >= 2 ? Math.max(...byPool.values()) : lowest();
 }
 
 /** An account's reported limits as thin bars. */
