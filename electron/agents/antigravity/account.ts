@@ -12,7 +12,7 @@ export const antigravityHome = (env: NodeJS.ProcessEnv = process.env) =>
 export const appDataDir = "antigravity-acp";
 
 /** Where the CLI keeps the profile's Google sign-in. */
-const tokenFile = (home: string) =>
+export const antigravityTokenFile = (home: string) =>
   join(home, appDataDir, "antigravity-oauth-token");
 
 const settingsFile = (home: string) => join(home, appDataDir, "settings.json");
@@ -42,7 +42,7 @@ export async function usesGoogleSignIn(home: string) {
 }
 
 async function readTokenFile(home: string): Promise<unknown> {
-  const path = tokenFile(home);
+  const path = antigravityTokenFile(home);
   const info = await stat(path).catch(() => undefined);
   if (!info?.isFile() || info.size > 64_000) return undefined;
   const parse = async (): Promise<unknown> =>
@@ -51,6 +51,15 @@ async function readTokenFile(home: string): Promise<unknown> {
   return parse()
     .catch(() => sleep(100).then(parse))
     .catch(() => undefined);
+}
+
+/** Parses the CLI's saved OAuth JSON text into its token object, if valid. */
+export function parseSavedLogin(text: string) {
+  try {
+    return savedLoginSchema.safeParse(JSON.parse(text)).data?.token;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The profile's saved Google sign-in; the CLI rewrites it as it renews the access token. */

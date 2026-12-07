@@ -18,7 +18,7 @@ import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import { fakeCli, pathWith } from "../fixtures/fake-cli";
 
-test("Antigravity asks fixed questions in full access, compacts, plans, and offers isolated accounts", async () => {
+test("Antigravity asks fixed questions in full access, compacts, plans, and offers isolated accounts and quota groups", async () => {
   test.setTimeout(120000);
   const root = await realpath(
     await mkdtemp(join(tmpdir(), "relay-antigravity-e2e-")),
@@ -31,7 +31,7 @@ test("Antigravity asks fixed questions in full access, compacts, plans, and offe
   await Promise.all([
     mkdir(bin),
     mkdir(repo),
-    mkdir(join(data, "antigravity", "fixture"), { recursive: true }),
+    mkdir(join(data, "antigravity", "1.5.22"), { recursive: true }),
     mkdir(join(home, "antigravity-acp"), { recursive: true }),
   ]);
   const fallback = await readFile(
@@ -41,13 +41,13 @@ test("Antigravity asks fixed questions in full access, compacts, plans, and offe
   for (const name of ["claude", "codex"])
     await fakeCli(join(bin, name), fallback);
   await writeFile(
-    join(data, "antigravity", "fixture", "agent.cjs"),
+    join(data, "antigravity", "1.5.22", "agent.cjs"),
     await readFile(resolve("tests/fixtures/acp-agent.cjs"), "utf8"),
   );
   await writeFile(
     join(data, "antigravity", "current.json"),
     JSON.stringify({
-      version: "fixture",
+      version: "1.5.22",
       cmd: "agent.cjs",
       node: true,
       args: [],
@@ -95,6 +95,50 @@ test("Antigravity asks fixed questions in full access, compacts, plans, and offe
     sessions: ["s1", "s2"],
     captureEnvKeys: ["GEMINI_HOME", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"],
     captureArgv: true,
+    usageCommand: {
+      status: "SUCCESS",
+      command: {
+        name: "usage",
+        data: {
+          groups: [
+            {
+              name: "Gemini Models",
+              buckets: [
+                {
+                  id: "gemini-5h",
+                  window: "5h",
+                  remaining_fraction: 0.7,
+                  reset_time: "2026-12-08T12:00:00Z",
+                },
+                {
+                  id: "gemini-weekly",
+                  window: "weekly",
+                  remaining_fraction: 0.4,
+                  reset_time: "2026-12-14T12:00:00Z",
+                },
+              ],
+            },
+            {
+              name: "Claude and GPT models",
+              buckets: [
+                {
+                  id: "3p-5h",
+                  window: "5h",
+                  remaining_fraction: 0.9,
+                  reset_time: "2026-12-08T12:00:00Z",
+                },
+                {
+                  id: "3p-weekly",
+                  window: "weekly",
+                  remaining_fraction: 0.6,
+                  reset_time: "2026-12-14T12:00:00Z",
+                },
+              ],
+            },
+          ],
+        },
+      },
+    },
     configOptions: [
       {
         id: "model",
@@ -219,10 +263,17 @@ test("Antigravity asks fixed questions in full access, compacts, plans, and offe
     await expect(
       page.getByText("Selected Production.", { exact: true }),
     ).toBeVisible();
-    // Google's quota API is internal; reading it can get the account flagged.
+    const ring = page.getByRole("button", { name: /^Antigravity usage:/ });
+    await expect(ring).toBeVisible();
+    await ring.click();
+    await expect(page.getByText("Gemini · 5h", { exact: true })).toBeVisible();
     await expect(
-      page.getByRole("button", { name: /^Antigravity usage:/ }),
-    ).toHaveCount(0);
+      page.getByText("Claude & GPT · Weekly", { exact: true }),
+    ).toBeVisible();
+    await screenshot(page, {
+      path: join(tmpdir(), "relay-antigravity-quotas.png"),
+    });
+    await page.keyboard.press("Escape");
 
     await page.getByLabel("Message project").fill("/compact");
     await page

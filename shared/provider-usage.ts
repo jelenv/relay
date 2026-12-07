@@ -366,10 +366,8 @@ export type UsageModel = {
 export type DialRingRole = "long" | "session";
 
 export type UsageDialRing<
-  M extends Pick<
+  M extends Pick<UsageMeter, "id" | "kind" | "leftPercent" | "pace" | "model"> =
     UsageMeter,
-    "id" | "kind" | "leftPercent" | "pace" | "model"
-  > = UsageMeter,
 > = {
   role: DialRingRole;
   meter: M;
@@ -383,7 +381,11 @@ export function worstPace(meters: Pick<UsageMeter, "pace">[]): MeterPace {
 }
 
 function modelText(model?: UsageModel) {
-  return [model?.id, model?.name].filter(Boolean).join(" ").trim().toLowerCase();
+  return [model?.id, model?.name]
+    .filter(Boolean)
+    .join(" ")
+    .trim()
+    .toLowerCase();
 }
 
 function matchesToken(text: string, token: string) {
@@ -393,6 +395,13 @@ function matchesToken(text: string, token: string) {
     .replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   if (!escaped) return false;
   return new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`).test(text);
+}
+
+function antigravityPool(text: string): "gemini-" | "3p-" | null {
+  if (/\b(gemini|orchestrator)\b/.test(text)) return "gemini-";
+  if (/\b(claude|opus|sonnet|haiku|gpt|openai|o[1-9])\b/.test(text))
+    return "3p-";
+  return null;
 }
 
 function isCursorIncludedModel(model: UsageModel, text: string) {
@@ -413,6 +422,13 @@ export function metersForModel<
   const plan = meters.filter((m) => !m.model);
   const text = modelText(model);
   if (!model || !text) return plan;
+
+  if (provider === "antigravity") {
+    const prefix = antigravityPool(text);
+    if (!prefix) return plan;
+    const pool = plan.filter((m) => m.id?.startsWith(prefix));
+    return pool.length ? pool : plan;
+  }
 
   if (provider === "cursor") {
     if (!isCursorIncludedModel(model, text)) return plan;
@@ -460,9 +476,7 @@ export function dialRings<
   }
   if (longs.length >= 2) {
     const total = longs.find((m) => m.id === "total");
-    const sub = total
-      ? tightest(longs.filter((m) => m !== total))
-      : undefined;
+    const sub = total ? tightest(longs.filter((m) => m !== total)) : undefined;
     if (total && sub) {
       return [
         { role: "long", meter: total },
@@ -474,4 +488,3 @@ export function dialRings<
   if (session) return [{ role: "session", meter: session }];
   return [];
 }
-

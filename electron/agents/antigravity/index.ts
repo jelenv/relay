@@ -13,6 +13,7 @@ export {
   readAntigravityAccount,
   antigravityCredentialRevision,
 } from "./account";
+export { readAntigravityUsage } from "./usage";
 export { antigravityQuestion, answerAntigravityQuestion } from "./questions";
 export { AntigravitySubagents, antigravitySubagents } from "./subagents";
 export { antigravityFailure } from "./failure";

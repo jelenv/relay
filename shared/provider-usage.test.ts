@@ -260,6 +260,50 @@ describe("dial ring selection", () => {
     ]);
   });
 
+  it("scopes Antigravity rings to the picked model's independent pool", () => {
+    const all = [
+      meter({ id: "gemini-5h", kind: "session", leftPercent: 95 }),
+      meter({ id: "gemini-weekly", kind: "weekly", leftPercent: 80 }),
+      meter({ id: "3p-5h", kind: "session", leftPercent: 0, pace: "spent" }),
+      meter({ id: "3p-weekly", kind: "weekly", leftPercent: 10, pace: "hot" }),
+    ];
+
+    expect(
+      metersForModel("antigravity", all, {
+        id: "gemini-4-neon",
+        name: "Gemini 4 Neon",
+      }).map((m) => m.id),
+    ).toEqual(["gemini-5h", "gemini-weekly"]);
+
+    expect(
+      metersForModel("antigravity", all, {
+        id: "gemini-pro-orchestrator-neon",
+        name: "Orchestrator (Neon)",
+      }).map((m) => m.id),
+    ).toEqual(["gemini-5h", "gemini-weekly"]);
+
+    expect(
+      metersForModel("antigravity", all, {
+        id: "claude-opus-5-5",
+        name: "Claude Opus 5.5",
+      }).map((m) => m.id),
+    ).toEqual(["3p-5h", "3p-weekly"]);
+
+    expect(
+      metersForModel("antigravity", all, {
+        id: "gpt-oss-120b",
+        name: "GPT-OSS 120B",
+      }).map((m) => m.id),
+    ).toEqual(["3p-5h", "3p-weekly"]);
+
+    expect(metersForModel("antigravity", all).map((m) => m.id)).toEqual([
+      "gemini-5h",
+      "gemini-weekly",
+      "3p-5h",
+      "3p-weekly",
+    ]);
+  });
+
   it("returns one ring for session-only limits and none while loading", () => {
     expect(
       dialRings([meter({ kind: "session", leftPercent: 72 })]).map((r) => [

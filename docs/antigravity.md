@@ -61,10 +61,24 @@ and invalidates its model catalog.
 
 ## Quotas
 
-Relay shows no Antigravity usage limits. The only place they're reported is
-Google's internal Cloud Code API, and Google has said calling it from other
-clients can get an account flagged. Antigravity supports ACP for external
-clients, so Relay talks to it only through the CLI.
+Relay reads Antigravity usage through the official CLI's `agy usage --json`
+subcommand (Antigravity CLI 1.5.22 and newer) rather than calling Google's
+internal Cloud Code APIs directly. Each check copies the profile's saved OAuth
+token into an isolated temporary home directory with file-based token storage
+and auto-updates disabled, then deletes the temporary directory once the check
+completes.
+
+Gemini and the shared Claude/GPT pool retain separate labels, percentages and
+reset times. The composer ring scopes to the picked model's pool while its
+popup lists every reported pool, and the Usage page's "Room left now" chart
+splits independent pools into separate columns.
+
+Only reported five-hour and weekly windows are shown. Untouched buckets without
+a reset (or with a Unix-epoch reset) are shown as not started instead of
+guessing a reset time. Readings are cached for five minutes and cleared when
+an account signs in, signs out, or is removed; mid-read login changes are
+discarded or retried so stale limits never land on a newer login. Saved Google
+credentials and API keys are never deleted by usage checks.
 
 ## Protocol limits and verification
 
@@ -75,6 +89,6 @@ Relay does not pretend those features work through this server.
 
 Fixture integration tests cover account isolation, cancellation, compaction
 transactions, native choice responses, subagent batches and auth recovery.
-`tests/e2e/antigravity.spec.ts` checks the desktop's actual question,
+`tests/e2e/antigravity.spec.ts` checks the desktop's actual question, quota,
 compaction, planning and account flows. Phone model tests cover the shared
-choice IDs and batch restrictions.
+choice IDs, quota labels and batch restrictions.

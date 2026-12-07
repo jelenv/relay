@@ -98,7 +98,7 @@ export function UsageMeters({
             .join(", ");
           return (
             <div
-              key={meter.kind}
+              key={meter.id ?? meter.kind}
               className="usage-meter"
               data-pace={meter.pace}
               title={detail}

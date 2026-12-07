@@ -32,6 +32,35 @@ const scenario = JSON.parse(
 const log = (v) =>
   process.env.RELAY_ACP_LOG &&
   fs.appendFileSync(process.env.RELAY_ACP_LOG, JSON.stringify(v) + "\n");
+
+if (process.argv[2] === "usage") {
+  log({ usageCli: process.argv.slice(2) });
+  if (scenario.usageCommandError) {
+    process.stderr.write(scenario.usageCommandError);
+    process.exit(1);
+  }
+  const tokenPath = require("node:path").join(
+    process.env.HOME || "",
+    ".gemini",
+    "antigravity-cli",
+    "antigravity-oauth-token",
+  );
+  if (!fs.existsSync(tokenPath)) {
+    process.stderr.write("Error: Please sign in to view account usage.\n");
+    process.exit(1);
+  }
+  fs.writeFileSync(
+    1,
+    JSON.stringify(
+      scenario.usageCommand ?? {
+        status: "SUCCESS",
+        command: { name: "usage", data: { groups: [] } },
+      },
+    ),
+  );
+  process.exit(0);
+}
+
 if (scenario.captureEnvKeys) log({ environment: Object.fromEntries(scenario.captureEnvKeys.map((key) => [key, process.env[key] ?? null])) });
 if (scenario.captureArgv) log({ argv: process.argv.slice(2) });
 const send = (v) =>

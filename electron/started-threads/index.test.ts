@@ -996,6 +996,7 @@ test("usage limits read each agent on the account the thread pinned for it", asy
     { agent: "opencode", note: "Sign in with opencode" },
     { agent: "cursor", note: "Sign in with cursor" },
     { agent: "muse", note: "Sign in with muse" },
+    { agent: "antigravity", note: "Sign in with antigravity" },
   ]);
   expect(reads).toEqual([
     ["codex", false, "work"],
@@ -1003,6 +1004,7 @@ test("usage limits read each agent on the account the thread pinned for it", asy
     ["opencode", false, undefined],
     ["cursor", false, undefined],
     ["muse", false, undefined],
+    ["antigravity", false, undefined],
   ]);
 });
 
