@@ -38,10 +38,8 @@ export function mathClosed(source: string, position?: Position): boolean {
 }
 
 /**
- * A quote's Markdown with its `>` markers taken off, so a copy keeps the
- * bold, code and lists inside it. Undefined unless the quote starts a line:
- * one inside a list or another quote also carries its container's markers on
- * every line but the first.
+ * The quote's Markdown without its `>` markers. Undefined unless the quote
+ * starts a line: a nested quote's later lines carry its container's markers.
  */
 export function quoteMarkdown(
   source: string,
@@ -49,12 +47,12 @@ export function quoteMarkdown(
 ): string | undefined {
   const start = position?.start.offset,
     end = position?.end.offset;
-  if (start === undefined || end === undefined) return undefined;
-  if (position?.start.column !== 1) return undefined;
+  if (start === undefined || end === undefined || position?.start.column !== 1)
+    return undefined;
   const quote = source.slice(start, end);
-  // A quote written as HTML has no markers to take off.
+  // A raw HTML <blockquote> has no markers to take off.
   if (!quote.startsWith(">")) return undefined;
-  // Only blank lines go from the start: a first line's indent can make it code.
+  // Not trim(): the first line's indent can make it code.
   return quote
     .split("\n")
     .map((line) => line.replace(/^ {0,3}>[ \t]?/, ""))

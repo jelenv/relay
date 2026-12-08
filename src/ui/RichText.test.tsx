@@ -227,11 +227,8 @@ describe("RichText lists", () => {
 });
 
 describe("RichText quote copy", () => {
-  /**
-   * What the `index`th quote copy button puts on the clipboard. A quote's
-   * button comes after those of the quotes inside it, so -1 is the outermost.
-   */
-  async function copiedQuote(text: string, index = -1, html = false) {
+  // A quote's button comes after those of the quotes inside it: -1 is the outermost.
+  async function copiedQuote(text: string, { index = -1, html = false } = {}) {
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);
@@ -302,7 +299,7 @@ describe("RichText quote copy", () => {
   ])(
     "copies %s as its text, not half-stripped markers",
     async (_, text, index) => {
-      const { plain, rich } = await copiedQuote(text, index);
+      const { plain, rich } = await copiedQuote(text, { index });
       expect(plain).toMatch(/^inner bold\s*more$/);
       expect(rich).toContain("<strong>bold</strong>");
     },
@@ -311,8 +308,7 @@ describe("RichText quote copy", () => {
   it("copies a quote written as HTML as its text", async () => {
     const { plain } = await copiedQuote(
       "<blockquote>\n\nquoted **bold**\n\n</blockquote>",
-      -1,
-      true,
+      { html: true },
     );
     expect(plain).toBe("quoted bold");
   });
