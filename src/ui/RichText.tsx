@@ -33,10 +33,12 @@ import {
 import { looksLikeColor } from "../lib/color-value";
 import { parentSuffixes } from "../lib/file-icons";
 import { normalizeFileCitations } from "../lib/file-citations";
+import { cleanHtml } from "../lib/clean-copy";
 import {
   fenceClosed,
   markdownBlocks,
   mathClosed,
+  quoteMarkdown,
 } from "../lib/markdown-blocks";
 import { bracketSpacedImagePaths } from "../../shared/answer-images";
 import { normalizeMath } from "../../shared/math-delimiters";
@@ -208,10 +210,28 @@ function MarkdownFence({ node }: { node?: { position?: Position } }) {
   );
 }
 
-// Quotes carry a copy button so the quoted text can be lifted without the reply around it.
-function MarkdownQuote({ children }: { children?: ReactNode }) {
+// Quotes carry a copy button so the quoted text can be lifted without the reply
+// around it: as Markdown for a plain-text paste, as HTML for a rich editor.
+function MarkdownQuote({
+  node,
+  children,
+}: {
+  node?: { position?: Position };
+  children?: ReactNode;
+}) {
+  const source = useContext(MarkdownSource);
   const contentRef = useRef<HTMLDivElement>(null);
   const [copied, copy] = useCopy();
+  const copyQuote = () => {
+    const content = contentRef.current;
+    if (!content) return;
+    const text =
+      quoteMarkdown(source, node?.position) ?? content.innerText.trim();
+    if (!text) return;
+    const range = document.createRange();
+    range.selectNodeContents(content);
+    copy(text, cleanHtml(range));
+  };
   return (
     <blockquote className="markdown-quote">
       <div ref={contentRef}>{children}</div>
@@ -220,10 +240,7 @@ function MarkdownQuote({ children }: { children?: ReactNode }) {
         className="markdown-quote-copy"
         title={copied ? "Copied" : "Copy quote"}
         aria-label={copied ? "Copied" : "Copy quote"}
-        onClick={() => {
-          const text = contentRef.current?.innerText.trim();
-          if (text) copy(text);
-        }}
+        onClick={copyQuote}
       >
         {copied ? <Check size={13} /> : <Copy size={13} />}
       </button>
@@ -343,7 +360,7 @@ export const RichText = memo(function RichText({
       ol: (props) => <MarkdownList {...props} ordered />,
       ul: (props) => <MarkdownList {...props} ordered={false} />,
       li: MarkdownItem,
-      blockquote: ({ children }) => <MarkdownQuote>{children}</MarkdownQuote>,
+      blockquote: MarkdownQuote,
       th: ({ children, style }) => (
         <th style={style}>
           {children}

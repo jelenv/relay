@@ -1,7 +1,19 @@
+// @vitest-environment happy-dom
 import { describe, expect, it, vi } from "vitest";
-vi.mock("../lib/api", () => ({ api: {} }));
+
+const { writeClipboard } = vi.hoisted(() => ({
+  writeClipboard: vi.fn(async (_text: string, _html?: string) => {}),
+}));
+
+vi.mock("../lib/api", () => ({ api: { writeClipboard } }));
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { RichText } from "./RichText";
+
+(
+  globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
 
 const render = (text: string, html?: boolean) =>
   renderToStaticMarkup(<RichText text={text} html={html} />);
@@ -211,5 +223,97 @@ describe("RichText lists", () => {
     render("- one\n- two\n  - nested\n\n1. first\n\n2. second\n");
     expect(error).not.toHaveBeenCalled();
     error.mockRestore();
+  });
+});
+
+describe("RichText quote copy", () => {
+  /**
+   * What the `index`th quote copy button puts on the clipboard. A quote's
+   * button comes after those of the quotes inside it, so -1 is the outermost.
+   */
+  async function copiedQuote(text: string, index = -1, html = false) {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<RichText text={text} html={html} />));
+      writeClipboard.mockClear();
+      const buttons = [
+        ...host.querySelectorAll<HTMLButtonElement>(".markdown-quote-copy"),
+      ];
+      await act(async () => buttons.at(index)!.click());
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+    const [plain, rich] = writeClipboard.mock.calls[0]!;
+    return { plain, rich };
+  }
+
+  it("copies a quote as its Markdown, without the markers, and as clean HTML", async () => {
+    const { plain, rich } = await copiedQuote(
+      [
+        "Here is the message:",
+        "",
+        "> Thanks for testing.",
+        "> **Option 1:** run `setup.ps1` as admin.",
+        "lazily continued",
+        ">",
+        "> 1. Open regedit",
+        "> 2. Paste `HKEY_LOCAL_MACHINE`",
+        ">",
+        "> > quoted inside",
+        "",
+        "After the quote.",
+      ].join("\n"),
+    );
+    expect(plain).toBe(
+      [
+        "Thanks for testing.",
+        "**Option 1:** run `setup.ps1` as admin.",
+        "lazily continued",
+        "",
+        "1. Open regedit",
+        "2. Paste `HKEY_LOCAL_MACHINE`",
+        "",
+        "> quoted inside",
+      ].join("\n"),
+    );
+    expect(rich).toContain("<strong>Option 1:</strong>");
+    expect(rich).toContain("<code>setup.ps1</code>");
+    expect(rich).toContain("<ol>");
+    expect(rich).not.toMatch(/class=|<button|Here is the message|After the/);
+  });
+
+  it.each([
+    [
+      "indented code first",
+      ">     code\n>     more\n>\n> text",
+      "    code\n    more\n\ntext",
+    ],
+    ["a tab after the marker", ">\tintro\n>\n>\tsecond", "intro\n\nsecond"],
+  ])("keeps the Markdown's meaning with %s", async (_, text, expected) => {
+    expect((await copiedQuote(text)).plain).toBe(expected);
+  });
+
+  it.each([
+    ["a quote inside another", "> outer\n>\n> > inner **bold**\n> > more", 0],
+    ["a quote inside a list item", "- item\n\n  > inner **bold**\n  > more", 0],
+  ])(
+    "copies %s as its text, not half-stripped markers",
+    async (_, text, index) => {
+      const { plain, rich } = await copiedQuote(text, index);
+      expect(plain).toMatch(/^inner bold\s*more$/);
+      expect(rich).toContain("<strong>bold</strong>");
+    },
+  );
+
+  it("copies a quote written as HTML as its text", async () => {
+    const { plain } = await copiedQuote(
+      "<blockquote>\n\nquoted **bold**\n\n</blockquote>",
+      -1,
+      true,
+    );
+    expect(plain).toBe("quoted bold");
   });
 });
