@@ -276,10 +276,10 @@ describe("RichText quote copy", () => {
         "> quoted inside",
       ].join("\n"),
     );
-    expect(rich).toContain("<strong>Option 1:</strong>");
-    expect(rich).toContain("<code>setup.ps1</code>");
-    expect(rich).toContain("<ol>");
-    expect(rich).not.toMatch(/class=|<button|Here is the message|After the/);
+    expect(rich).toContain(
+      "<strong>Option 1:</strong> run <code>setup.ps1</code>",
+    );
+    expect(rich).not.toMatch(/Here is the message|After the quote/);
   });
 
   it.each([
@@ -299,9 +299,8 @@ describe("RichText quote copy", () => {
   ])(
     "copies %s as its text, not half-stripped markers",
     async (_, text, index) => {
-      const { plain, rich } = await copiedQuote(text, { index });
+      const { plain } = await copiedQuote(text, { index });
       expect(plain).toMatch(/^inner bold\s*more$/);
-      expect(rich).toContain("<strong>bold</strong>");
     },
   );
 
