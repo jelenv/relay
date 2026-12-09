@@ -301,9 +301,27 @@ private func kindLabel(_ kind: String) -> String {
 }
 
 /// The tightest plan limit of each ring, the long one (week or month) first, as the rings draw them.
-public func ringMeters(_ usage: ProviderUsage?, now: Int64, zone: TimeZone = .current) -> [UsageMeter] {
+/// The plan windows that cap `model` (its id or listed name). Antigravity's Gemini and
+/// Claude & GPT pools run out on their own, so a thread on one isn't held to the other
+/// (shared/provider-usage.ts metersForModel).
+public func planWindows(_ provider: String, _ windows: [UsageWindow], model: String?) -> [UsageWindow] {
+    let plan = windows.filter { $0.model == nil }
+    guard provider == "antigravity", let text = model?.lowercased(), !text.isEmpty else { return plan }
+    let prefix: String
+    if text.contains(/\b(gemini|orchestrator)\b/) {
+        prefix = "gemini-"
+    } else if text.contains(/\b(claude|opus|sonnet|haiku|gpt|openai|o[1-9])\b/) {
+        prefix = "3p-"
+    } else {
+        return plan
+    }
+    let pool = plan.filter { $0.id?.hasPrefix(prefix) == true }
+    return pool.isEmpty ? plan : pool
+}
+
+public func ringMeters(_ usage: ProviderUsage?, model: String? = nil, now: Int64, zone: TimeZone = .current) -> [UsageMeter] {
     var plan = usage
-    plan?.windows.removeAll { $0.model != nil }
+    if let usage { plan?.windows = planWindows(usage.provider, usage.windows, model: model) }
     let all = usageMeters(plan, now: now, zone: zone)
     return [["weekly", "monthly"], ["session"]].compactMap { kinds in
         all.filter { kinds.contains($0.kind) }.min { $0.leftPercent < $1.leftPercent }

@@ -19,4 +19,12 @@ class AntigravityTest {
         assertEquals(false, batch.canStop)
         assertEquals("Child status unavailable", subagentNow(batch))
     }
+
+    @Test fun `rings follow the pool the picked model draws on`() {
+        fun window(id: String) = UsageWindow(kind = "session", usedPercent = 0.0, periodMs = 1, id = id)
+        val windows = listOf(window("gemini-5h"), window("3p-5h"))
+        assertEquals(listOf("gemini-5h"), planWindowsFor("antigravity", windows, "gemini-4-neon Gemini 4 Neon").map { it.id })
+        assertEquals(listOf("3p-5h"), planWindowsFor("antigravity", windows, "claude-opus-5-5 Claude Opus 5.5").map { it.id })
+        assertEquals(listOf("gemini-5h", "3p-5h"), planWindowsFor("antigravity", windows, null).map { it.id })
+    }
 }

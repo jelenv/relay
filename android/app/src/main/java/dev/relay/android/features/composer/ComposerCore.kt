@@ -169,6 +169,7 @@ internal fun ComposerCore(
     val modelLabel = if (settings.choice.model.isNotEmpty()) modelName(provider, catalogs[provider], settings.choice.model) else "Default"
 
     val usage = rememberUsage(remote, provider)
+    val usageModel = settings.choice.model.takeIf { it.isNotEmpty() }?.let { "$it $modelLabel" }
     val wantsCommands = wantsCommandsStart.containsMatchIn(text) || wantsCommandsSkill.containsMatchIn(text)
     val commands = rememberProviderCommands(client, online, connection, projectId, provider, wantsCommands)
     val items = if (dismissed == text) null else commandItems(text, provider, commands.commands)
@@ -214,7 +215,7 @@ internal fun ComposerCore(
             onOpenUsage = { sheet = ComposerSheetKind.Usage }
             onOpenAttach = { sheet = ComposerSheetKind.Add }
             onDictate = dictate
-            this.usage = ComposerUsage(provider, usage.usage)
+            this.usage = ComposerUsage(provider, usage.usage, usageModel)
             line = composerLine(settings, modelLabel, context)
         }
     }
@@ -416,7 +417,7 @@ internal fun ComposerCore(
         if (settingsUp) above()
         else Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) { above() }
-            UsageRings(provider, usage.usage, onClick = { sheet = ComposerSheetKind.Usage })
+            UsageRings(provider, usage.usage, usageModel, onClick = { sheet = ComposerSheetKind.Usage })
         }
         if (items != null) CommandMenu(items, commands.loading, commands.failed, ::pick)
         drawingOn?.let { image ->

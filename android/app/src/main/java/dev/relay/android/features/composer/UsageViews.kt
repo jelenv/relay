@@ -50,6 +50,7 @@ import dev.relay.android.features.composer.logic.agentName
 import dev.relay.android.features.composer.logic.formatCost
 import dev.relay.android.features.composer.logic.formatTokens
 import dev.relay.android.features.composer.logic.paceGap
+import dev.relay.android.features.composer.logic.planWindowsFor
 import dev.relay.android.features.composer.logic.presentWindow
 import dev.relay.android.features.composer.logic.reportsUsage
 import dev.relay.android.remote.Remote
@@ -182,14 +183,14 @@ fun UsageBar(provider: String, usage: ProviderUsage?, context: ContextUsage?, co
 
 /**
  * The plan's limits as rings, the long one (week or month) outside and the
- * session inside, each arc what's left. Nothing for an agent without plan limits;
+ * session inside, each arc what's left, for the pool [model] draws on. Nothing for an agent without plan limits;
  * bare rings while the first answer is on its way.
  */
 @Composable
-fun UsageRings(provider: String, usage: ProviderUsage?, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun UsageRings(provider: String, usage: ProviderUsage?, model: String?, onClick: () -> Unit, modifier: Modifier = Modifier) {
     if (!reportsUsage(provider)) return
     val c = RelayTheme.colors
-    val plan = meters(usage?.copy(windows = usage.windows.filter { it.model == null }))
+    val plan = meters(usage?.copy(windows = planWindowsFor(provider, usage.windows, model)))
     val list = listOf(setOf("weekly", "monthly"), setOf("session"))
         .mapNotNull { kinds -> plan.filter { it.kind in kinds }.minByOrNull { it.leftPercent } }
     Box(
