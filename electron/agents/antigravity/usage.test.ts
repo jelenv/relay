@@ -14,7 +14,11 @@ import {
   SESSION_MS,
   WEEK_MS,
 } from "../../../shared/provider-usage";
-import { probeAntigravityUsage, sweepAntigravityUsageTokens } from "./usage";
+import {
+  mapAntigravityUsage,
+  probeAntigravityUsage,
+  sweepAntigravityUsageTokens,
+} from "./usage";
 
 const dirs: string[] = [];
 
@@ -395,5 +399,40 @@ describe("probeAntigravityUsage", () => {
 
     await expect(stat(token)).rejects.toThrow();
     expect(await readFile(installId, "utf8")).toBe("keep-me");
+  });
+});
+
+describe("mapAntigravityUsage", () => {
+  it("shows a 5h bucket turned off by a spent week as spent until the week resets", () => {
+    const weekReset = "2026-12-12T21:56:28Z";
+    const windows = mapAntigravityUsage(
+      JSON.stringify(
+        usagePayload([
+          {
+            name: "Gemini Models",
+            buckets: [
+              {
+                id: "gemini-weekly",
+                window: "weekly",
+                remaining_fraction: 0,
+                reset_time: weekReset,
+              },
+              {
+                id: "gemini-5h",
+                window: "5h",
+                disabled: true,
+                remaining_fraction: 0.8,
+                reset_time: "1970-01-01T00:00:00Z",
+              },
+            ],
+          },
+        ]),
+      ),
+    );
+
+    expect(windows?.find((w) => w.id === "gemini-5h")).toMatchObject({
+      usedPercent: 100,
+      resetsAt: Date.parse(weekReset),
+    });
   });
 });

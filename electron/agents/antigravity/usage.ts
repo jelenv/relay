@@ -107,7 +107,7 @@ const usageTokenPath = (usageHome: string) =>
  * Maps `agy usage --json` stdout into Relay windows. Returns `null` when the
  * output isn't a successful usage payload (as opposed to an empty quota list).
  */
-function mapAntigravityUsage(stdout: string): UsageWindow[] | null {
+export function mapAntigravityUsage(stdout: string): UsageWindow[] | null {
   let raw: unknown;
   try {
     raw = JSON.parse(stdout.trim());
@@ -119,15 +119,25 @@ function mapAntigravityUsage(stdout: string): UsageWindow[] | null {
 
   const windows: UsageWindow[] = [];
   for (const group of parsed.data.command.data.groups) {
-    for (const bucket of group.buckets ?? []) {
-      if (bucket.disabled || bucket.remaining_fraction === undefined) continue;
+    const buckets = group.buckets ?? [];
+    const weekly = buckets.find((b) => b.window === "weekly" && !b.disabled);
+    for (const bucket of buckets) {
       if (bucket.window !== "5h" && bucket.window !== "weekly") continue;
+      // A spent week turns its pool's 5h bucket off with a stale fraction:
+      // nothing runs on that pool until the week resets.
+      const blockedByWeek = bucket.disabled && bucket.window === "5h";
+      if (bucket.disabled && !blockedByWeek) continue;
+      if (!blockedByWeek && bucket.remaining_fraction === undefined) continue;
       const kind = bucket.window === "weekly" ? "weekly" : "session";
       const pool = antigravityPoolForWindow(bucket.id);
       const family =
         pool?.name ?? (group.name?.trim() || bucket.name?.trim() || bucket.id);
-      const remaining = Math.max(0, Math.min(1, bucket.remaining_fraction));
-      const reset = Date.parse(bucket.reset_time ?? "");
+      const remaining = blockedByWeek
+        ? 0
+        : Math.max(0, Math.min(1, bucket.remaining_fraction ?? 0));
+      const reset = Date.parse(
+        (blockedByWeek ? weekly?.reset_time : bucket.reset_time) ?? "",
+      );
       // Untouched buckets report the Unix epoch or a rolling reset; leave unset.
       const resetsAt =
         Number.isFinite(reset) && reset > 0 && remaining < 1 ? reset : null;
