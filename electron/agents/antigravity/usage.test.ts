@@ -380,6 +380,34 @@ describe("probeAntigravityUsage", () => {
     expect(afterSwitch.windows.map((w) => w.usedPercent)).toEqual([25]);
   });
 
+  it("lets overlapping reads on one usage home each keep their token", async () => {
+    const home = await makeProfile({
+      token: savedToken(),
+      authType: "oauth-personal",
+    });
+    const usageHome = await makeTempDir("relay-agy-usage-home-");
+    const cli = await makeFakeAgy(`
+      import { readFileSync } from "node:fs";
+      import { join } from "node:path";
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      try {
+        readFileSync(join(process.env.HOME, ".gemini", "antigravity-cli", "antigravity-oauth-token"));
+      } catch {
+        process.stderr.write("Please sign in");
+        process.exit(1);
+      }
+      process.stdout.write(${JSON.stringify(JSON.stringify(SAMPLE_OUTPUT))});
+    `);
+    const read = () =>
+      probeAntigravityUsage(home, { installed: async () => cli, usageHome });
+
+    const first = read();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const results = await Promise.all([first, read()]);
+
+    expect(results.map((r) => r.message)).toEqual([null, null]);
+  });
+
   it("sweeps leftover copied usage tokens at startup without removing persistent CLI state", async () => {
     const root = await makeTempDir("relay-agy-sweep-");
     const cliDir = join(

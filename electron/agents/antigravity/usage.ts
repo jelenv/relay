@@ -295,14 +295,35 @@ async function runIsolatedProbe(
   }
 }
 
+/** The read or sweep last queued on each persistent usage home. */
+const homeQueue = new Map<string, Promise<unknown>>();
+
+/**
+ * Runs `job` once every earlier job on `usageHome` has ended. Reads share the
+ * home's one token path, so one ending deletes the token another is using.
+ */
+function oneAtATime<T>(usageHome: string, job: () => Promise<T>): Promise<T> {
+  const before = homeQueue.get(usageHome) ?? Promise.resolve();
+  const run = before.catch(() => {}).then(job);
+  const settled = run.catch(() => {});
+  homeQueue.set(usageHome, settled);
+  void settled.then(() => {
+    if (homeQueue.get(usageHome) === settled) homeQueue.delete(usageHome);
+  });
+  return run;
+}
+
 /** Removes any copied usage tokens left behind if Relay exited mid-read. */
 export async function sweepAntigravityUsageTokens(root: string) {
   const base = join(root, USAGE_HOME_DIR);
   const entries = await readdir(base).catch(() => [] as string[]);
   await Promise.all(
-    entries.map((entry) =>
-      rm(usageTokenPath(join(base, entry)), { force: true }).catch(() => {}),
-    ),
+    entries.map((entry) => {
+      const usageHome = join(base, entry);
+      return oneAtATime(usageHome, () =>
+        rm(usageTokenPath(usageHome), { force: true }).catch(() => {}),
+      );
+    }),
   );
 }
 
@@ -339,11 +360,15 @@ export async function probeAntigravityUsage(
       if (!snapshot) return unavailable(SIGN_IN_MESSAGE);
       const fingerprint = loginFingerprint(snapshot.login);
 
-      const result = await runIsolatedProbe(cli, snapshot.bytes, {
-        persistentHome: usageHome,
-        baseEnv,
-        timeoutMs,
-      });
+      const probe = () =>
+        runIsolatedProbe(cli, snapshot.bytes, {
+          persistentHome: usageHome,
+          baseEnv,
+          timeoutMs,
+        });
+      const result = usageHome
+        ? await oneAtATime(usageHome, probe)
+        : await probe();
 
       const after = await readSavedLogin(home);
       if (!after) return unavailable(SIGN_IN_MESSAGE);
