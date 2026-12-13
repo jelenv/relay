@@ -10,9 +10,17 @@ private val IMAGE_PATH = Regex("\\.(?:png|jpe?g|gif|webp)$", RegexOption.IGNORE_
 
 fun isImagePath(path: String) = IMAGE_PATH.containsMatchIn(path)
 
-/** A turn's events in order; saves from before traces kept only the calls. */
-fun traceOf(message: ChatMessage): List<AgentTrace> =
-    message.trace ?: (message.activity ?: emptyList()).map { AgentTrace("activity", it.id, activity = it) }
+/**
+ * A turn's events in order; saves from before traces kept only the calls.
+ * Async questions render as their own card and Q&A row, so older transcripts'
+ * plain-text duplicate commentary (sharing the question group's id) stays out.
+ */
+fun traceOf(message: ChatMessage): List<AgentTrace> {
+    val entries = message.trace ?: (message.activity ?: emptyList()).map { AgentTrace("activity", it.id, activity = it) }
+    val questionIds = message.questions?.map { it.id }?.toSet() ?: return entries
+    if (questionIds.isEmpty()) return entries
+    return entries.filterNot { it.isCommentary && it.id in questionIds }
+}
 
 /** The picture a call looked at or made, by path. */
 fun imagePath(a: AgentActivity): String? = a.image ?: a.label.takeIf { a.kind == "read" && isImagePath(it) }

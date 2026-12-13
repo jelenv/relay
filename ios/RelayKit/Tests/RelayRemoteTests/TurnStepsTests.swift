@@ -48,3 +48,12 @@ private func headingOf(_ message: ChatMessage) -> String? {
     let held = withSteps(asked, messageId: "a1", steps)
     #expect(keepNewer(asked, held, asked: asked).messages[0].trace == whole.trace)
 }
+
+@Test func dropsSavedCommentaryThatMatchesAnAsyncQuestionGroup() {
+    let asked = try! JSONDecoder().decode(ChatMessage.self, from: Data("""
+        {"id":"a2","role":"assistant","body":"","status":"complete","created":1,"provider":"codex","version":1,"trace":[{"kind":"commentary","id":"note","text":"Checking layout."},{"kind":"activity","id":"c1","activity":{"id":"c1","kind":"command","label":"ls","status":"complete"}},{"kind":"commentary","id":"call_q","text":"What finish?\\n- Matte black"},{"kind":"activity","id":"c2","activity":{"id":"c2","kind":"command","label":"rg","status":"complete"}}],"questions":[{"id":"call_q","questions":[{"id":"0","question":"What finish?"}]}]}
+        """.utf8))
+    let turn = Turn(asked)
+    #expect(turn.shown.map(\.id) == ["note", "c1", "c2"])
+    #expect(groupTrace(turn.shown).map(\.id) == ["note", "c1"])
+}

@@ -193,3 +193,57 @@ it("keeps each goal turn's answer above as a note once Codex goes on", () => {
   answer("last", "All three files exist.");
   expect(stream.answer).toBe("All three files exist.");
 });
+
+it("drops async question text from commentary when question cards handle it", () => {
+  const notes = new Map<string, string>();
+  const stream = new CodexAnswerStream(
+    () => {},
+    (id, text) => (text === null ? notes.delete(id) : notes.set(id, text)),
+    true,
+  );
+  // Plain async commentary without structured questions still shows in the trace.
+  stream.update("item/completed", {
+    item: {
+      id: "status-note",
+      type: "agentMessage",
+      phase: "commentary",
+      delivery: "async",
+      text: "Still checking the layout.",
+    },
+  });
+  expect(notes.get("status-note")).toBe("Still checking the layout.");
+  // Streamed deltas clear once item/completed reveals structured questions.
+  stream.update("item/started", {
+    item: { id: "call_1", type: "agentMessage", delivery: "async" },
+  });
+  stream.update("item/agentMessage/delta", {
+    itemId: "call_1",
+    delta: "What finish?\n- Matte black",
+  });
+  expect(notes.get("call_1")).toBe("What finish?\n- Matte black");
+  stream.update("item/completed", {
+    item: {
+      id: "call_1",
+      type: "agentMessage",
+      phase: "commentary",
+      delivery: "async",
+      text: "What finish?\n- Matte black",
+      questions: [{ title: "What finish?", options: ["Matte black"] }],
+    },
+  });
+  expect(notes.has("call_1")).toBe(false);
+  expect(stream.answer).toBe("");
+  // Direct item/completed never emits duplicate commentary at all.
+  stream.update("item/completed", {
+    item: {
+      id: "call_2",
+      type: "agentMessage",
+      phase: "commentary",
+      delivery: "async",
+      text: "Which side?\n- Right",
+      questions: [{ title: "Which side?", options: ["Right"] }],
+    },
+  });
+  expect(notes.has("call_2")).toBe(false);
+  expect(notes.get("status-note")).toBe("Still checking the layout.");
+});

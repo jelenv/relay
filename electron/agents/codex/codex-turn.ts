@@ -96,8 +96,10 @@ export class CodexTurn {
     /** A thread's goal keeps the run open across the turns Codex starts for it. */
     private readonly holds: boolean,
   ) {
-    this.stream = new CodexAnswerStream(options.onText, (id, text) =>
-      options.onCommentary?.(id, text),
+    this.stream = new CodexAnswerStream(
+      options.onText,
+      (id, text) => options.onCommentary?.(id, text),
+      !!options.onQuestions,
     );
     this.subagents = new CodexSubagents({
       book: sessionKey ? codexSubagentBooks.open(sessionKey) : undefined,

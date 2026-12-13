@@ -5,15 +5,23 @@ import { summarizeActivity } from "./activity-labels";
 import { isImagePath } from "./answer-images";
 import { isQuestionCall } from "./asked-questions";
 
-/** A turn's events in order; saves from before traces kept only the calls. */
-function traceOf(message: ChatMessage): AgentTrace[] {
-  return (
+/**
+ * A turn's events in order; saves from before traces kept only the calls.
+ * Async questions render as their own card and Q&A row, so older transcripts'
+ * plain-text duplicate commentary (sharing the question group's id) stays out.
+ */
+export function traceOf(message: ChatMessage): AgentTrace[] {
+  const entries =
     message.trace ??
     (message.activity ?? []).map((activity) => ({
       kind: "activity" as const,
       id: activity.id,
       activity,
-    }))
+    }));
+  if (!message.questions?.length) return entries;
+  const questionIds = new Set(message.questions.map((q) => q.id));
+  return entries.filter(
+    (entry) => !(entry.kind === "commentary" && questionIds.has(entry.id)),
   );
 }
 

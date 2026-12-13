@@ -9,6 +9,7 @@ interface AnswerParams {
     type?: string;
     phase?: string | null;
     delivery?: "async" | null;
+    questions?: unknown[] | null;
     text?: string | null;
   };
 }
@@ -19,7 +20,11 @@ interface AnswerParams {
 export class CodexAnswerStream {
   private messages = new Map<
     string,
-    { text: string; phase?: "commentary" | "final_answer" }
+    {
+      text: string;
+      phase?: "commentary" | "final_answer";
+      shownAsCard?: boolean;
+    }
   >();
   private visibleCommentary = new Map<string, string>();
   /** Messages Codex has finished writing. */
@@ -29,6 +34,8 @@ export class CodexAnswerStream {
   constructor(
     private onText: (text: string) => void,
     private onCommentary: (id: string, text: string | null) => void,
+    /** Async items carrying questions show as a card instead of trace commentary. */
+    private asyncQuestionCards = false,
   ) {}
 
   update(method: string, params: AnswerParams) {
@@ -51,7 +58,16 @@ export class CodexAnswerStream {
       const entry = this.messages.get(id) ?? { text: "" };
       if (item.phase === "commentary" || item.phase === "final_answer")
         entry.phase = item.phase;
-      if (item.delivery === "async") entry.phase = "commentary";
+      if (item.delivery === "async") {
+        entry.phase = "commentary";
+        if (
+          this.asyncQuestionCards &&
+          typeof item.id === "string" &&
+          item.id &&
+          item.questions?.length
+        )
+          entry.shownAsCard = true;
+      }
       if (method === "item/completed" && typeof item.text === "string")
         entry.text = item.text;
       this.messages.set(id, entry);
@@ -99,7 +115,11 @@ export class CodexAnswerStream {
    */
   nextTurn() {
     for (const [id, message] of this.messages) {
-      if (message.text && this.visibleCommentary.get(id) !== message.text)
+      if (
+        !message.shownAsCard &&
+        message.text &&
+        this.visibleCommentary.get(id) !== message.text
+      )
         this.onCommentary(id, message.text);
     }
     this.messages.clear();
@@ -122,7 +142,7 @@ export class CodexAnswerStream {
     }
     const nextCommentary = new Map<string, string>();
     for (const [id, item] of entries) {
-      if (id !== final?.[0] && item.text) {
+      if (id !== final?.[0] && item.text && !item.shownAsCard) {
         nextCommentary.set(id, item.text);
         if (this.visibleCommentary.get(id) !== item.text)
           this.onCommentary(id, item.text);
