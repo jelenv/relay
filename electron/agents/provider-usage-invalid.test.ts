@@ -52,10 +52,12 @@ it("keeps the agents' limits together when one agent's reading isn't valid", asy
     windows: [window(40, NaN, NaN)],
     message: null,
   };
-  const answers = await usageLimits({} as ProjectChat, (provider, force) =>
-    provider === "opencode"
-      ? readProviderUsage(provider, force, "aggregate")
-      : Promise.resolve({ provider, windows: [], message: "Sign in" }),
+  const answers = await usageLimits(
+    { messages: [] } as Partial<ProjectChat> as ProjectChat,
+    (provider, force) =>
+      provider === "opencode"
+        ? readProviderUsage(provider, force, "aggregate")
+        : Promise.resolve({ provider, windows: [], message: "Sign in" }),
   );
   expect(answers.map((answer) => answer.agent)).toEqual([...usageProviders]);
   expect(answers.find((answer) => answer.agent === "opencode")).toEqual({
