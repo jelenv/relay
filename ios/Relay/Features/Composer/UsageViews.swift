@@ -357,6 +357,7 @@ struct UsagePage: View {
                 Text("Plan limits")
             }
             .cardRow()
+            if let resets = usage?.resets { SavedResetsSection(resets: resets) }
         }
         .scrollContentBackground(.hidden)
         .presentationBackground(colors.background)

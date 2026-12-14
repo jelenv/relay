@@ -305,11 +305,12 @@ internal fun UsageContent(
         usage == null -> Spinner(Modifier.padding(16.dp), color = c.inkSoft)
         else -> Group(label = "Plan limits") { list.forEach { m -> item { MeterTile(m) } } }
     }
+    usage?.resets?.let { resets -> Group(label = "Saved resets") { item { SavedResetsTile(resets) } } }
     if (reportsUsage(provider)) Button("Check again", onRefresh, variant = ButtonVariant.Secondary)
 }
 
 @Composable
-private fun UsageTile(title: String, value: String, valueColor: Color = RelayTheme.colors.inkSoft, content: @Composable ColumnScope.() -> Unit) {
+internal fun UsageTile(title: String, value: String, valueColor: Color = RelayTheme.colors.inkSoft, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, Modifier.weight(1f), style = RelayTheme.type.row, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -320,7 +321,7 @@ private fun UsageTile(title: String, value: String, valueColor: Color = RelayThe
 }
 
 @Composable
-private fun Hint(text: String) = Text(text, style = RelayTheme.type.meta.copy(fontSize = 13.sp), color = RelayTheme.colors.inkSoft)
+internal fun Hint(text: String) = Text(text, style = RelayTheme.type.meta.copy(fontSize = 13.sp), color = RelayTheme.colors.inkSoft)
 
 @Composable
 private fun ContextTile(context: ContextUsage, onCompact: (() -> Unit)?, compacting: Boolean) {

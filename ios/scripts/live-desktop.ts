@@ -1124,7 +1124,8 @@ function usageOf(provider: string) {
   if (provider === "codex") return { provider, windows: [
     { kind: "session", usedPercent: 91, resetsAt: at + h, periodMs: 5 * h },
     { kind: "weekly", usedPercent: 71, resetsAt: at + 30 * h, periodMs: 168 * h },
-  ], credits: { balance: 62_500, unlimited: false } };
+  ], credits: { balance: 62_500, unlimited: false },
+    resets: { count: 1, usable: 1, credits: [{ id: "reset-1", expiresAt: at + 12 * 24 * h }] } };
   return { provider, windows: [], message: "No usage limits reported" };
 }
 

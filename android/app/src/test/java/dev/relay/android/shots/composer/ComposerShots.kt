@@ -28,6 +28,8 @@ import dev.relay.android.features.composer.UsageContent
 import dev.relay.android.features.composer.commandItems
 import dev.relay.android.features.composer.logic.FilePhase
 import dev.relay.android.features.composer.logic.ProviderUsage
+import dev.relay.android.features.composer.logic.SavedResetCredit
+import dev.relay.android.features.composer.logic.SavedResets
 import dev.relay.android.features.composer.logic.UsageWindow
 import dev.relay.android.features.sketch.Ink
 import dev.relay.android.features.sketch.SketchScreen
@@ -92,6 +94,15 @@ class ComposerShots : ShotTest() {
     }
 
     @Test
+    fun codexUsage() = Shot("composer-usage-codex") {
+        OverDimmed {
+            RelaySheetFrame("Codex usage", {}) {
+                SheetColumn { UsageContent("codex", codexPlan, null, null, {}, null) }
+            }
+        }
+    }
+
+    @Test
     fun commands() = everywhere("composer-commands") {
         Column(Modifier.fillMaxSize().padding(horizontal = 15.dp), verticalArrangement = Arrangement.spacedBy(8.dp, androidx.compose.ui.Alignment.Bottom)) {
             CommandMenu(commandItems("/", "claude", emptyList()).orEmpty(), loading = true, failed = false, onPick = {})
@@ -134,6 +145,17 @@ private val plan
                 UsageWindow("weekly", 91.0, now + 80 * HOUR, 168 * HOUR),
                 UsageWindow("weekly", 48.0, now + 80 * HOUR, 168 * HOUR, label = "Weekly Opus", model = "opus"),
             ),
+        )
+    }
+private val codexPlan
+    get() = System.currentTimeMillis().let { now ->
+        ProviderUsage(
+            "codex",
+            listOf(
+                UsageWindow("session", 56.0, now + 2 * HOUR, 5 * HOUR),
+                UsageWindow("weekly", 87.0, now + 116 * HOUR, 168 * HOUR),
+            ),
+            resets = SavedResets(1, 0, listOf(SavedResetCredit("c1", now + 12 * 24 * HOUR))),
         )
     }
 private val cost = ThreadCost(3.42, 18, listOf(ModelCost("Opus 5.5", 3.10), ModelCost("Haiku 5.5", 0.32)))

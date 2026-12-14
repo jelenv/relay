@@ -49,6 +49,8 @@ public struct ProviderUsage: Codable, Sendable, Equatable {
     /// How much each local hour of the day usually gets worked, 24 of them.
     public var activeHours: [Double]?
     public var credits: UsageCredits?
+    /// Codex's saved resets; only Codex has them.
+    public var resets: SavedResets?
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -57,6 +59,7 @@ public struct ProviderUsage: Codable, Sendable, Equatable {
         message = try c.decodeIfPresent(String.self, forKey: .message)
         activeHours = try c.decodeIfPresent([Double].self, forKey: .activeHours)
         credits = try c.decodeIfPresent(UsageCredits.self, forKey: .credits)
+        resets = try c.decodeIfPresent(SavedResets.self, forKey: .resets)
     }
 }
 

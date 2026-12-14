@@ -43,6 +43,8 @@ data class ProviderUsage(
     val message: String? = null,
     val activeHours: List<Double>? = null,
     val credits: UsageCredits? = null,
+    /** Codex's saved resets; only Codex has them. */
+    val resets: SavedResets? = null,
 )
 
 private val geminiModel = Regex("""\b(gemini|orchestrator)\b""")
