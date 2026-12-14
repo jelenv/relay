@@ -48,6 +48,8 @@ public enum Bridge {
     public static let secretAlways = 43
     /// A phone names the thread it makes (`createProjectChat`'s threadId), so it opens at once and the outbox makes and sends it.
     public static let phoneThreadId = 45
+    /// Phones may spend one of a Codex account's saved resets (`redeemCodexReset`).
+    public static let codexReset = 46
 
     /// The desktop counts as outdated below this.
     public static let oldestCurrent = 22
@@ -62,7 +64,7 @@ public enum Bridge {
     ]
     public static let slowPhoneMethods: Set<String> = [
         "sendProjectChat", "createProjectChat", "projectGitAction", "projectCommitMessage",
-        "projectMergePlan", "projectMergeBranch", "projectCiStatus", "providerUsage",
+        "projectMergePlan", "projectMergeBranch", "projectCiStatus", "providerUsage", "redeemCodexReset",
         "regenerateProjectChatTitle", "search", "pullCiStatus", "pullMergeReadiness", "mergePull",
         "submitReview", "comment", "askSecondOpinion", "projectChatVideoPart",
     ]

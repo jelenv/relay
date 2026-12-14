@@ -1,6 +1,8 @@
 package dev.relay.android.features.composer
 
 import dev.relay.android.features.composer.logic.AgentDefaults
+import dev.relay.android.features.composer.logic.CodexResetResult
+import dev.relay.android.features.composer.logic.ResetAttempt
 import dev.relay.android.features.composer.logic.AgentModel
 import dev.relay.android.features.composer.logic.ModelCatalogs
 import dev.relay.android.features.composer.logic.NewThreadAI
@@ -41,6 +43,10 @@ suspend fun RemoteClient.projectCommands(projectId: String, provider: String): L
 
 suspend fun RemoteClient.providerUsage(provider: String, force: Boolean): ProviderUsage =
     desktop("providerUsage", listOf(p(provider), JsonPrimitive(force))).to()
+
+/** Spends one of the usual Codex sign-in's saved resets; from Bridge.CODEX_RESET. */
+suspend fun RemoteClient.redeemCodexReset(attempt: ResetAttempt): CodexResetResult =
+    desktop("redeemCodexReset", listOf(p("default"), attempt.creditId?.let(::JsonPrimitive) ?: JsonNull, p(attempt.key))).to()
 
 suspend fun RemoteClient.newThreadAgent(): String? =
     desktop("newThreadAgent").takeUnless { it is JsonNull }?.let { (it as? JsonPrimitive)?.content }

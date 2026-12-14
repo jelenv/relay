@@ -94,6 +94,7 @@ export const phoneDesktopMethods = [
   "submitReview",
   "askSecondOpinion",
   "sendSecondOpinion",
+  "redeemCodexReset",
 ] as const satisfies readonly ApiMethod[];
 
 export type PhoneDesktopMethod = (typeof phoneDesktopMethods)[number];
@@ -246,6 +247,8 @@ export const slowPhoneMethods: readonly PhoneDesktopMethod[] = [
   "projectMergeBranch",
   "projectCiStatus",
   "providerUsage",
+  // Starts Codex's app server, spends the reset and reads the limits again.
+  "redeemCodexReset",
   "regenerateProjectChatTitle",
   "search",
   "pullCiStatus",

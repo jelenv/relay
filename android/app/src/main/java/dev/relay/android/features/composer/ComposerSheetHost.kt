@@ -71,6 +71,7 @@ internal fun ComposerSheetHost(
             onRefresh = { usage.reload(true) },
             onCompact = onCompact,
             unavailable = usage.unavailable,
+            resetAction = usage.resetAction,
         )
         ComposerSheetKind.Settings -> Sheet(close, title = "Thread settings") { options(modelLabel) }
     }

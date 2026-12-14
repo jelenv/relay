@@ -25,6 +25,7 @@ import dev.relay.android.features.composer.SendState
 import dev.relay.android.features.composer.ThreadOptions
 import dev.relay.android.features.composer.UsageBar
 import dev.relay.android.features.composer.UsageContent
+import dev.relay.android.features.composer.ResetAction
 import dev.relay.android.features.composer.commandItems
 import dev.relay.android.features.composer.logic.FilePhase
 import dev.relay.android.features.composer.logic.ProviderUsage
@@ -97,7 +98,7 @@ class ComposerShots : ShotTest() {
     fun codexUsage() = Shot("composer-usage-codex") {
         OverDimmed {
             RelaySheetFrame("Codex usage", {}) {
-                SheetColumn { UsageContent("codex", codexPlan, null, null, {}, null) }
+                SheetColumn { UsageContent("codex", codexPlan, null, null, {}, null, resetAction = ResetAction({ false }) { "reset" }) }
             }
         }
     }
@@ -155,7 +156,7 @@ private val codexPlan
                 UsageWindow("session", 56.0, now + 2 * HOUR, 5 * HOUR),
                 UsageWindow("weekly", 87.0, now + 116 * HOUR, 168 * HOUR),
             ),
-            resets = SavedResets(1, 0, listOf(SavedResetCredit("c1", now + 12 * 24 * HOUR))),
+            resets = SavedResets(1, 1, listOf(SavedResetCredit("c1", now + 12 * 24 * HOUR))),
         )
     }
 private val cost = ThreadCost(3.42, 18, listOf(ModelCost("Opus 5.5", 3.10), ModelCost("Haiku 5.5", 0.32)))

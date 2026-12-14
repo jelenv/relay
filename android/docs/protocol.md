@@ -243,6 +243,7 @@ toServer = okm[0..32), toClient = okm[32..64)
 | 42 | `videoBridge` | `desktop("projectChatVideoPart", [chatId, messageId, path, offset])` → `{size, data}`: an answer's video, 1MB (`videoPartBytes`) of base64 at a time, for the phone to download and play |
 | 43 | `secretAlwaysBridge` | `desktop("threadSecrets", [chatId])` → `{secrets:[{name,saved}], sessionOnly?, computer?}`: what the thread's project has saved with Always; `answerProjectChatQuestion`'s `{kind:"secret", value, remember:true}` saves one. Before, a secret card offers Decline and Save only |
 | 44 | `pushBridge` | `setPush(registration \| null)` with `{token, computer, hideTitles}`: the computer tells this phone of a thread's news through Relay's push service and Firebase while it's away (shared/push.ts); null stops it. Before, the phone stays connected in the background to hear the news |
+| 46 | `codexResetBridge` | `desktop("redeemCodexReset", [account, creditId \| null, attempt])` → `{outcome, usage}`: spends one of a Codex account's saved resets (`ProviderUsage.resets`). `attempt` is a UUID Codex treats as an idempotency key: after an unclear failure the phone sends the same one again, so it can't spend two |
 
 ### ClientFrame (phone → desktop)
 - `{t:"pair", code, device, kind?:"computer", bridge?}`. Phones omit `kind`.
@@ -393,6 +394,7 @@ Validated in `electron/remote/bridge.ts`; the schemas are at `bridge.ts`. Argume
     - `projectCiStatus`
   - **Settings and usage** (`electron/api/settings.ts`):
     - `providerUsage`
+    - `redeemCodexReset`: `[account, creditId | null, attempt]` → `{outcome, usage}`; from bridge 46
     - `aiSettings`, `newThreadAgent`, `saveNewThreadAgent`, `newThreadModels`, `saveNewThreadModel`
   - **Tasks** (`electron/api/terminals.ts`): `projectTasks`, `stopProjectTask`, `restartProjectTask`.
   - Return types are in `shared/projects/api.ts` and `shared/types.ts`.

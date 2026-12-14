@@ -91,6 +91,11 @@ class UsageReadings {
     operator fun get(computer: String?, provider: String): UsageReading? =
         computer?.let { readings[Key(it, provider)]?.reading }
 
+    /** Limits read some other way, as after spending a reset; a read still on its way is dropped. */
+    fun put(computer: String, provider: String, usage: ProviderUsage) {
+        readings[Key(computer, provider)] = Entry(Any(), UsageReading(usage))
+    }
+
     /** Keeps completed reads only while their connection and request are current. */
     suspend fun <Client : Any> read(
         connection: UsageConnection<Client>,

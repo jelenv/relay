@@ -2,7 +2,12 @@
 // version may use it. Bump `remoteBridgeVersion` when the bridge gains calls.
 
 /** Bumped when the bridge gains calls; a phone asks for an update of an older desktop. */
-export const remoteBridgeVersion = 45;
+export const remoteBridgeVersion = 46;
+/**
+ * Phones may spend one of a Codex account's saved resets
+ * (`redeemCodexReset`), with the idempotency key the desktop's button uses.
+ */
+export const codexResetBridge = 46;
 /**
  * A phone names the thread it makes (`createProjectChat`'s `threadId`), so it
  * opens the thread at once and makes and sends it from its outbox; asked

@@ -812,6 +812,7 @@ const host = {
     if (method === "setProjectChatQuestionDismissed") dismissed(args[0], args[1], args[2], args[3]);
     if (method === "projectCommands") return agentCommands[args[1]] ?? [];
     if (method === "providerUsage") return usageOf(args[0]);
+    if (method === "redeemCodexReset") return redeemReset();
     if (method === "agentModels") return catalogs[args[0]] ?? [];
     if (method === "agentDefaults") return agentDefaults[args[1]] ?? null;
     if (method === "aiSettings") return { threadProvider: "claude", questionsProvider: "claude", ...agentPrefs };
@@ -1113,6 +1114,19 @@ const agentCommands: Record<string, unknown[]> = {
   ],
 };
 
+/** Codex's saved resets; spending one from the phone fills the session back up. */
+let codexResets = 1;
+let codexSessionUsed = 91;
+
+/** `redeemCodexReset`: a slow answer, so the phone's Resetting… shows. */
+async function redeemReset() {
+  await new Promise((done) => setTimeout(done, 1500));
+  if (codexResets < 1) return { outcome: "noCredit", usage: usageOf("codex") };
+  codexResets -= 1;
+  codexSessionUsed = 0;
+  return { outcome: "reset", usage: usageOf("codex") };
+}
+
 /** Plan limits: Claude's session burning a little fast, Codex near its limit. */
 function usageOf(provider: string) {
   const h = 3_600_000;
@@ -1122,10 +1136,10 @@ function usageOf(provider: string) {
     { kind: "weekly", usedPercent: 34, resetsAt: at + 84 * h, periodMs: 168 * h },
   ] };
   if (provider === "codex") return { provider, windows: [
-    { kind: "session", usedPercent: 91, resetsAt: at + h, periodMs: 5 * h },
+    { kind: "session", usedPercent: codexSessionUsed, resetsAt: at + h, periodMs: 5 * h },
     { kind: "weekly", usedPercent: 71, resetsAt: at + 30 * h, periodMs: 168 * h },
   ], credits: { balance: 62_500, unlimited: false },
-    resets: { count: 1, usable: 1, credits: [{ id: "reset-1", expiresAt: at + 12 * 24 * h }] } };
+    ...(codexResets > 0 && { resets: { count: codexResets, usable: codexResets, credits: [{ id: `reset-${codexResets}`, expiresAt: at + 12 * 24 * h }] } }) };
   return { provider, windows: [], message: "No usage limits reported" };
 }
 

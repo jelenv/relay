@@ -434,4 +434,11 @@ public extension RemoteClient {
     func providerUsage(_ provider: String, force: Bool) async throws -> ProviderUsage {
         try await desktop("providerUsage", [.string(provider), .bool(force)]).decode()
     }
+
+    /// Spends one of the usual Codex sign-in's saved resets; from `Bridge.codexReset`.
+    func redeemCodexReset(_ attempt: ResetAttempt) async throws -> CodexResetResult {
+        try await desktop(
+            "redeemCodexReset", [.string("default"), attempt.creditId.map { .string($0) } ?? .null, .string(attempt.key)]
+        ).decode()
+    }
 }

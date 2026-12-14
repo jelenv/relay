@@ -36,4 +36,41 @@ struct SavedResetsTests {
         #expect(!resetsBlocked(SavedResets(count: 1, usable: 1)))
         #expect(!resetsBlocked(SavedResets(count: 1)))
     }
+
+    @Test func asksBeforeSpendingAndSaysWhichResetItUses() {
+        #expect(
+            resetConfirmWords(SavedResets(count: 1, usable: 1, credits: [.init(id: "a", expiresAt: dec26)]), timeZone: utc)
+                == "Reset usage for Codex? This spends one saved reset. This is the last saved reset. Uses the reset that expires Dec 26.")
+        #expect(
+            resetConfirmWords(SavedResets(count: 3), timeZone: utc)
+                == "Reset usage for Codex? This spends one saved reset. 2 resets will remain.")
+    }
+
+    @Test func saysWhatCodexAnsweredWhenItDidntSpendOne() {
+        #expect(resetOutcomeWords("reset") == nil)
+        #expect(resetOutcomeWords("nothingToReset") == "Codex says these limits don’t need a reset right now.")
+        #expect(
+            resetOutcomeWords("somethingNew")
+                == "Codex answered in a way Relay doesn’t know. Check again to see whether it went through.")
+    }
+
+    @Test func sendsTheSameKeyAgainUntilCodexAnswersClearly() {
+        var attempts = ResetAttempts()
+        let resets = SavedResets(
+            count: 2, usable: 1, credits: [.init(id: "first", expiresAt: dec26), .init(id: "second", expiresAt: jan3)])
+        let later = SavedResets(count: 1, usable: 1, credits: [.init(id: "second", expiresAt: jan3)])
+        let first = attempts.next("mac", resets)
+        #expect(first.creditId == "first")
+        // A failed call never answers; an unknown outcome may have spent it.
+        #expect(attempts.next("mac", resets) == first)
+        attempts.answered("mac", first, outcome: "unknown")
+        #expect(attempts.waiting("mac"))
+        #expect(attempts.next("mac", later) == first)
+        #expect(attempts.next("other", resets) != first)
+        attempts.answered("mac", first, outcome: "reset")
+        #expect(!attempts.waiting("mac"))
+        let after = attempts.next("mac", later)
+        #expect(after.key != first.key)
+        #expect(after.creditId == "second")
+    }
 }

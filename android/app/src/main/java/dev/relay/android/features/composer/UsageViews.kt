@@ -44,6 +44,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import dev.relay.android.features.composer.logic.ProviderUsage
+import dev.relay.android.features.composer.logic.ResetAttempts
+import dev.relay.android.features.composer.logic.UsageReading
 import dev.relay.android.features.composer.logic.UsageConnection
 import dev.relay.android.features.composer.logic.UsageMeter
 import dev.relay.android.features.composer.logic.agentName
@@ -53,6 +55,7 @@ import dev.relay.android.features.composer.logic.paceGap
 import dev.relay.android.features.composer.logic.planWindowsFor
 import dev.relay.android.features.composer.logic.presentWindow
 import dev.relay.android.features.composer.logic.reportsUsage
+import dev.relay.android.remote.Bridge
 import dev.relay.android.remote.Remote
 import dev.relay.android.remote.client.LinkState
 import dev.relay.android.remote.client.RemoteClient
@@ -83,8 +86,18 @@ private fun paceColor(pace: String, fallback: Color, c: RelayColors) = when (pac
 
 private fun contextPace(used: Double) = if (used >= 90) "hot" else if (used >= 75) "warn" else "ok"
 
-/** `unavailable` says the last ask failed and left no plan meters to show. */
-class UsageState(val usage: ProviderUsage?, val reload: (force: Boolean) -> Unit, val unavailable: Boolean = false)
+/**
+ * `unavailable` says the last ask failed and left no plan meters to show; `resetAction` is null
+ * where a saved reset can't be spent from here.
+ */
+class UsageState(
+    val usage: ProviderUsage?,
+    val reload: (force: Boolean) -> Unit,
+    val unavailable: Boolean = false,
+    val resetAction: ResetAction? = null,
+)
+
+private val resetAttempts = ResetAttempts()
 
 /** The agent's plan usage, looked up now and every few minutes while the app is in the foreground. */
 @Composable
@@ -117,8 +130,26 @@ fun rememberUsage(remote: Remote, provider: String): UsageState {
             }
         }
     }
+    val overview by remote.overview.collectAsStateWithLifecycle()
+    val spendsResets = provider == "codex" && online && (overview?.bridge ?: 0) >= Bridge.CODEX_RESET
+    val resetAction = connection?.takeIf { spendsResets && it.computer == computer }?.let { source ->
+        ResetAction(
+            waiting = { resetAttempts.waiting(source.computer) },
+            redeem = { resets ->
+                val attempt = resetAttempts.next(source.computer, resets)
+                val result = source.client.redeemCodexReset(attempt)
+                resetAttempts.answered(source.computer, attempt, result.outcome)
+                usageReadings.put(source.computer, provider, result.usage)
+                if (current(source)) reading = UsageReading(result.usage)
+                result.outcome
+            },
+        )
+    }
     val shown = reading ?: usageReadings[computer, provider]
-    return UsageState(shown?.usage, { force -> scope.launch { load(force) } }, unavailable = shown?.unavailable == true)
+    return UsageState(
+        shown?.usage, { force -> scope.launch { load(force) } },
+        unavailable = shown?.unavailable == true, resetAction = resetAction,
+    )
 }
 
 private fun meters(usage: ProviderUsage?): List<UsageMeter> {
@@ -254,6 +285,7 @@ fun UsageSheet(
     onCompact: (suspend () -> Unit)?,
     /** The last ask for the limits failed and none were read before it. */
     unavailable: Boolean = false,
+    resetAction: ResetAction? = null,
 ) {
     val scope = rememberCoroutineScope()
     var compacting by remember { mutableStateOf(false) }
@@ -273,6 +305,7 @@ fun UsageSheet(
             },
             compacting = compacting,
             unavailable = unavailable,
+            resetAction = resetAction,
         )
     }
 }
@@ -287,6 +320,7 @@ internal fun UsageContent(
     onCompact: (() -> Unit)?,
     compacting: Boolean = false,
     unavailable: Boolean = false,
+    resetAction: ResetAction? = null,
 ) {
     val c = RelayTheme.colors
     val list = meters(usage)
@@ -305,7 +339,7 @@ internal fun UsageContent(
         usage == null -> Spinner(Modifier.padding(16.dp), color = c.inkSoft)
         else -> Group(label = "Plan limits") { list.forEach { m -> item { MeterTile(m) } } }
     }
-    usage?.resets?.let { resets -> Group(label = "Saved resets") { item { SavedResetsTile(resets) } } }
+    usage?.resets?.let { resets -> Group(label = "Saved resets") { item { SavedResetsTile(resets, resetAction) } } }
     if (reportsUsage(provider)) Button("Check again", onRefresh, variant = ButtonVariant.Secondary)
 }
 

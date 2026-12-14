@@ -27,6 +27,8 @@ object Bridge {
     const val PUSH = 44
     /** A phone names the thread it makes (`createProjectChat`'s threadId), so it opens at once and the outbox makes and sends it. */
     const val PHONE_THREAD_ID = 45
+    /** Phones may spend one of a Codex account's saved resets (`redeemCodexReset`). */
+    const val CODEX_RESET = 46
     const val DEFAULT_PORT = 47821
 
     const val RECIPIENT = 11
@@ -69,7 +71,7 @@ object Bridge {
     val slowRemoteMethods = setOf("sendDraft", "receiveHandoff", "handBack", "handoffUpload", "handoffDownload")
     val slowPhoneMethods = setOf(
         "sendProjectChat", "createProjectChat", "projectGitAction", "projectCommitMessage",
-        "projectMergePlan", "projectMergeBranch", "projectCiStatus", "providerUsage",
+        "projectMergePlan", "projectMergeBranch", "projectCiStatus", "providerUsage", "redeemCodexReset",
         "regenerateProjectChatTitle", "search", "pullCiStatus", "pullMergeReadiness", "mergePull",
         "submitReview", "comment", "askSecondOpinion", "projectChatVideoPart",
     )
@@ -93,6 +95,6 @@ object Bridge {
         "projectTasks", "stopProjectTask", "restartProjectTask",
         "pullServers", "hostAccount", "search", "pull", "pullCiStatus", "pullMergeReadiness", "mergePull",
         "files", "reviews", "discussion",
-        "comment", "submitReview", "askSecondOpinion", "sendSecondOpinion",
+        "comment", "submitReview", "askSecondOpinion", "sendSecondOpinion", "redeemCodexReset",
     )
 }

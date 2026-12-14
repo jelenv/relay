@@ -33,6 +33,8 @@ final class Connection {
     /// Each agent's plan limits, as last reported.
     /// What asking each agent's plan limits last came to on this computer.
     private(set) var readings = UsageReadings()
+    /// Kept across computer switches: an unanswered tap's key must go again to the same computer.
+    private(set) var resetAttempts = ResetAttempts()
     var usage: [String: ProviderUsage] { readings.usage }
     /// The agents' own commands, by project and agent.
     private var commandLists: [String: [ProviderCommand]] = [:]
@@ -483,6 +485,23 @@ final class Connection {
         // a disconnect or computer switch isn't a failure of the current computer's limits.
         guard !Task.isCancelled, self.client === client, status.state == .online else { return }
         readings.record(provider, reported, token: token)
+    }
+
+    /// Whether a saved Codex reset can be spent on the computer from here.
+    var spendsResets: Bool { status.state == .online && (overview?.bridge ?? 0) >= Bridge.codexReset }
+
+    /// Spends one of the usual Codex sign-in's saved resets and shows the limits read after it;
+    /// Codex's outcome. An unclear answer, or none, leaves the attempt for the next tap to send again.
+    func redeemCodexReset(_ resets: SavedResets) async throws -> String {
+        guard let client, let computer = active else { throw CancellationError() }
+        let attempt = resetAttempts.next(computer, resets)
+        let result = try await client.redeemCodexReset(attempt)
+        resetAttempts.answered(computer, attempt, outcome: result.outcome)
+        if self.client === client {
+            let token = readings.begin("codex")
+            readings.record("codex", result.usage, token: token)
+        }
+        return result.outcome
     }
 
     /// Whether the last ask failed and left no plan meters to show.
