@@ -9,11 +9,13 @@ const root = resolve(__dirname, "../..");
 const folders = ["electron", "shared", "src"];
 const urlHost = /https?:\/\/([a-z0-9-]+(?:\.[a-z0-9-]+)+)/gi;
 
-// Reserved for examples and loopback, so never a real destination.
+// Reserved for examples and loopback, or XML namespace names (w3.org, the VS
+// Code Bridge's .vsix manifest), so never a real destination.
 const notReal = (host: string) =>
   host === "localhost" ||
   /^\d+(\.\d+){3}$/.test(host) ||
-  /(^|\.)(example\.com|invalid|w3\.org)$/.test(host);
+  /(^|\.)(example\.com|invalid|w3\.org)$/.test(host) ||
+  /^schemas\.(openxmlformats\.org|microsoft\.com)$/.test(host);
 
 function namedInCode() {
   const hosts = new Map<string, string>();
