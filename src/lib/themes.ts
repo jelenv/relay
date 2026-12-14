@@ -1,5 +1,6 @@
 import { readJson, readText, writeText } from "./persisted-store";
 import { builtInThemes } from "./builtin-themes";
+import { windows } from "./mod-key";
 /**
  * Relay's design tokens. Every theme supplies the same small palette and the
  * rest (soft accent, accent text, code colours) is derived, so a new theme is
@@ -39,7 +40,6 @@ export interface Theme {
   swatches: string[];
 }
 
-
 export type AppearanceMode = "system" | "light" | "dark";
 
 /**
@@ -66,7 +66,7 @@ export interface Appearance {
   mode: AppearanceMode;
   light: ThemeChoice;
   dark: ThemeChoice;
-  /** Frosted sidebar and header; only macOS has the vibrancy behind them. */
+  /** Frosted sidebar and header on macOS vibrancy and Windows 11 Mica Alt. */
   glass: boolean;
   /** The chat on that glass too, a little see-through. */
   glassChat: boolean;
@@ -76,7 +76,19 @@ export interface Appearance {
 }
 
 export const GLASS_FROST = { min: 10, max: 90, default: 65 };
-export const GLASS_CHAT_FROST = { min: 10, max: 90, default: 28 };
+
+/**
+ * Windows 11 Mica Alt carries a heavier veil than macOS vibrancy, so the chat
+ * starts higher there to match macOS's default look.
+ */
+export const defaultGlassChatFrost = (onWindows: boolean) =>
+  onWindows ? 55 : 28;
+
+export const GLASS_CHAT_FROST = {
+  min: 10,
+  max: 90,
+  default: defaultGlassChatFrost(windows),
+};
 
 function parseFrost(value: unknown, range: typeof GLASS_FROST) {
   return typeof value === "number" && value >= range.min && value <= range.max

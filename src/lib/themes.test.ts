@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  defaultGlassChatFrost,
   loadAppearance,
   luminance,
   normalizeHex,
@@ -110,6 +111,11 @@ describe("loadAppearance", () => {
   it("keeps frosted glass off once turned off", () => {
     saved({ mode: "dark", glass: false });
     expect(loadAppearance().glass).toBe(false);
+  });
+
+  it("defaults chat frost higher on Windows for Mica Alt", () => {
+    expect(defaultGlassChatFrost(true)).toBe(55);
+    expect(defaultGlassChatFrost(false)).toBe(28);
   });
 });
 

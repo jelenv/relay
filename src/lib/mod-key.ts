@@ -1,6 +1,11 @@
 /** App shortcuts pair with ⌘ on macOS and with Ctrl on Linux and Windows. */
-export const mac = navigator.platform.startsWith("Mac");
-export const windows = navigator.platform.startsWith("Win");
+const platform =
+  typeof navigator !== "undefined" && typeof navigator.platform === "string"
+    ? navigator.platform
+    : "";
+
+export const mac = platform.startsWith("Mac");
+export const windows = platform.startsWith("Win");
 
 /** A shortcut's label as this platform types it. */
 export const keys = (onMac: string, elsewhere: string) =>

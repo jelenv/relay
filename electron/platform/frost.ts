@@ -1,11 +1,18 @@
 import type { BrowserWindow } from "electron";
 
-/** Windows 11 22H2, the first Windows that blurs behind a window on request. */
-const firstAcrylicBuild = 22621;
+/** Windows 11 22H2, the first Windows that supports DWM backdrop materials. */
+const firstBackdropBuild = 22621;
+
+/**
+ * Windows 11 backdrop for frosted glass: `tabbed` (Mica Alt) has the wide,
+ * smooth blur and theme tint that matches macOS's sidebar vibrancy, whereas
+ * `acrylic` bleeds blotchy wallpaper shapes through at sidebar opacities.
+ */
+export const windowsFrostMaterial = "tabbed" as const;
 
 /**
  * Whether this computer can show the desktop blurred behind a clear window:
- * macOS's vibrancy, or acrylic from Windows 11 22H2 on. `systemVersion` is
+ * macOS's vibrancy, or Mica Alt from Windows 11 22H2 on. `systemVersion` is
  * `process.getSystemVersion()`, "10.0.26200" on Windows.
  */
 export function frostAvailable(
@@ -15,7 +22,7 @@ export function frostAvailable(
   if (platform === "darwin") return true;
   if (platform !== "win32") return false;
   const build = Number(systemVersion.split(".")[2]);
-  return build >= firstAcrylicBuild;
+  return build >= firstBackdropBuild;
 }
 
 export const frostHere = () =>
@@ -24,7 +31,7 @@ export const frostHere = () =>
 /**
  * Clears `win` so the frost shows through its page, or fills it with
  * `background`. macOS keeps its vibrancy on under the fill; Windows switches
- * acrylic off with it.
+ * its backdrop material off with it.
  */
 export function setFrost(
   win: BrowserWindow,
@@ -33,5 +40,5 @@ export function setFrost(
 ) {
   win.setBackgroundColor(frosted ? "#00000000" : background);
   if (process.platform === "win32" && frostHere())
-    win.setBackgroundMaterial(frosted ? "acrylic" : "none");
+    win.setBackgroundMaterial(frosted ? windowsFrostMaterial : "none");
 }
