@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerRounding
 import androidx.compose.foundation.shape.MorphPolygonShape
 import androidx.compose.foundation.shape.PolygonShape
@@ -18,8 +19,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -70,9 +69,13 @@ internal fun micShape(bloom: () -> Float): Shape {
         bloom,
     )
     return object : Shape {
-        // A layer can ask before its first measure, and a polygon of no size throws.
-        override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
-            if (size.isEmpty()) Outline.Rectangle(Rect.Zero) else flower.createOutline(size, layoutDirection, density)
+        override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline = when {
+            // A layer can ask before its first measure, and a polygon of no size throws.
+            size.isEmpty() -> Outline.Rectangle(Rect.Zero)
+            // At rest it's a plain circle, so a round-rect outline avoids RenderNode's path-clip path.
+            bloom() <= 0f -> CircleShape.createOutline(size, layoutDirection, density)
+            else -> flower.createOutline(size, layoutDirection, density)
+        }
     }
 }
 
@@ -99,6 +102,7 @@ internal fun MicCircle(
     val fill by animateColorAsState(if (look.strong) c.strong else c.tool, MaterialTheme.motionScheme.defaultEffectsSpec(), label = "mic-fill")
     val content by animateColorAsState(if (look.strong) c.onStrong else c.ink, MaterialTheme.motionScheme.defaultEffectsSpec(), label = "mic-icon")
     val shape = remember { micShape { (live.value * (0.45f + 0.55f * voice.value)).coerceIn(0f, 1f) } }
+    val opacity = if (look.enabled || look.live) 1f else 0.4f
     Box(
         modifier
             .size(CircleSize.Composer.diameter)
@@ -106,10 +110,9 @@ internal fun MicCircle(
                 val grown = 1f + live.value * (0.04f + 0.12f * voice.value)
                 scaleX = grown
                 scaleY = grown
+                alpha = opacity
             }
-            .alpha(if (look.enabled || look.live) 1f else 0.4f)
-            .clip(shape)
-            .background(fill)
+            .background(fill, shape)
             .micGestures(look, onPress, onFinish),
         contentAlignment = Alignment.Center,
     ) {
