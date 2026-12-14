@@ -983,7 +983,14 @@ test("usage limits read each agent on the account the thread pinned for it", asy
     },
   });
   expect(parse(await call(threads, lead.id, "usage_limits", {}))).toEqual([
-    { agent: "codex", account: "work", note: "Sign in with codex" },
+    {
+      agent: "codex",
+      account: "work",
+      note: "Sign in with codex",
+      checkedAt: expect.any(String),
+      credits: { scope: "account", balance: null, unlimited: null },
+      thread: { active: null, recordedTokensByModel: [] },
+    },
     {
       agent: "claude",
       session: {
@@ -999,7 +1006,7 @@ test("usage limits read each agent on the account the thread pinned for it", asy
     { agent: "antigravity", note: "Sign in with antigravity" },
   ]);
   expect(reads).toEqual([
-    ["codex", false, "work"],
+    ["codex", true, "work"],
     ["claude", false, undefined],
     ["opencode", false, undefined],
     ["cursor", false, undefined],
