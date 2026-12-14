@@ -1,7 +1,7 @@
 {
   "name": "relay",
   "productName": "Relay",
-  "version": "0.32.1",
+  "version": "0.32.2",
   "description": "A project workspace for agent chats, code changes and pull request reviews",
   "author": "Relay contributors",
   "homepage": "https://relaycode.io",
