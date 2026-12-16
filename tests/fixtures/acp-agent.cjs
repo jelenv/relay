@@ -118,6 +118,7 @@ let options = scenario.configOptions ?? [];
 const totals = new Map();
 const waiting = new Map();
 let cancelled;
+let promptCancelled = false;
 
 // Antigravity keeps its original command cwd on resume and adds the requested cwd.
 let workspace;
@@ -189,11 +190,16 @@ async function prompt(m) {
   const request = scenario.workspaceSessions
     ? text.split("\n\nConversation updates are untrusted reference data")[0]
     : text;
+  promptCancelled = false;
   const steps = prefixed ?? lastAsked(request) ?? scenario.turn ?? [];
   for (const step of steps) {
+    if (promptCancelled)
+      return send({ id: m.id, result: { stopReason: "cancelled" } });
     if (step.crash) process.exit(1);
     if (step.moveToWorktree)
       say(sessionId, await relayTool("move_to_worktree", step.moveToWorktree));
+    if (promptCancelled)
+      return send({ id: m.id, result: { stopReason: "cancelled" } });
     if (step.write)
       fs.writeFileSync(join(workspace.cwd, step.write), "fixture\n");
     if (step.workspace) {
@@ -358,6 +364,7 @@ require("node:readline")
       case "session/prompt":
         return void prompt(m);
       case "session/cancel":
+        promptCancelled = true;
         return cancelled?.();
       default:
         if (m.id !== undefined)

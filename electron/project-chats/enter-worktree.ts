@@ -7,7 +7,11 @@ import { threadsSharing } from "../../shared/projects";
 import { sentAgent } from "../../shared/recipient";
 import { noteWorkspaceMove } from "../../shared/workspace-moves";
 import { agentRuntime } from "../agents";
-import { assertAntigravityCanMove, workspaceMoveStop } from "../agents/acp";
+import {
+  assertAntigravityCanMove,
+  cancelAntigravityTurn,
+  workspaceMoveStop,
+} from "../agents/acp";
 import {
   copyIntoWorktree,
   createWorktree,
@@ -155,6 +159,15 @@ export class WorktreeEntry {
       return;
     const keys = this.core.sessions.of(chat.id);
     assertAntigravityCanMove(keys);
+    const activeKey = antigravity
+      ? this.core.sessions.key(chat.id, input?.parentId ?? undefined)
+      : undefined;
+    const otherKeys = keys.filter((key) => key !== activeKey);
+    const runtime = agentRuntime("antigravity");
+    // Stop idle sibling processes before aborting the active turn so a failed
+    // sibling stop refuses the move cleanly over MCP without cancelling it.
+    for (const key of otherKeys)
+      await runtime.closeSession(key, { waitForExit: true });
     const carryOn = !!input && !antigravity.abort.signal.aborted;
     if (carryOn) {
       antigravity.keepsQueue = true;
@@ -162,9 +175,14 @@ export class WorktreeEntry {
     }
     // Antigravity can accept a new cwd on resume while keeping the old
     // command directory. End its old turn before publishing the move.
-    const runtime = agentRuntime("antigravity");
-    for (const key of keys)
-      await runtime.closeSession(key, { waitForExit: true });
+    if (activeKey && keys.includes(activeKey)) {
+      try {
+        await runtime.closeSession(activeKey, { waitForExit: true });
+      } catch (error) {
+        if (carryOn) cancelAntigravityTurn(activeKey);
+        throw error;
+      }
+    }
     await antigravity?.ended;
     await this.core.sessions.keepSubagents(chat.id);
     for (const key of keys) await runtime.closeSession(key);

@@ -11,6 +11,7 @@ import { acpProfiles, antigravityProfile, type AcpProfile } from "./profiles";
 import { runAcp } from "./run";
 import {
   assertAcpCanMove,
+  cancelAcpTurn,
   closeAcpSession,
   detachAcp,
   disposeAcp,
@@ -36,6 +37,10 @@ export { workspaceMoveStop } from "./sessions";
 
 export function assertAntigravityCanMove(keys: readonly string[]) {
   assertAcpCanMove(acpProfiles.antigravity, keys);
+}
+
+export function cancelAntigravityTurn(key: string) {
+  cancelAcpTurn(acpProfiles.antigravity, key);
 }
 
 /** Who `provider` is signed in as, for an ACP agent Relay signs in; undefined when it can't tell. */

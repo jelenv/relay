@@ -300,6 +300,11 @@ function needsNewHost(agent?: AcpAgent) {
   return child instanceof HostedChild && !child.hosted.canStopTree;
 }
 
+function processExited(agent: AcpAgent) {
+  const { child } = agent.connection;
+  return child.exitCode !== null || !!child.signalCode;
+}
+
 async function clearStoppedAgent(
   profile: AcpProfile,
   key: string,
@@ -310,9 +315,7 @@ async function clearStoppedAgent(
   if (agent?.stoppingForMove) {
     // The move failed. A new turn in the original folder can replace a
     // dead process, but must still wait for a live one to stop.
-    const { child } = agent.connection;
-    const exited = child.exitCode !== null || child.signalCode;
-    if (exited && !agent.treeStop) await sessions.close(key);
+    if (processExited(agent) && !agent.treeStop) await sessions.close(key);
     else await closeAcpSession(profile, key, true);
     return;
   }
@@ -333,6 +336,13 @@ export function assertAcpCanMove(profile: AcpProfile, keys: readonly string[]) {
     );
 }
 
+/** Cancels a running turn when a workspace move aborted it without killing its process. */
+export function cancelAcpTurn(profile: AcpProfile, key: string) {
+  const agent = sessionsOf(profile).get(key);
+  if (agent && !agent.closed && agent.session?.id)
+    agent.connection.notify("session/cancel", { sessionId: agent.session.id });
+}
+
 export async function closeAcpSession(
   profile: AcpProfile,
   key: string,
@@ -346,14 +356,23 @@ export async function closeAcpSession(
       agent.treeStop = undefined;
       throw error;
     });
-    await withTimeout(
-      agent.treeStop,
-      stopTimeout,
-      `${profile.name} did not stop in time for the workspace move.`,
-    );
-    agent.stoppingForMove = false;
+    try {
+      await withTimeout(
+        agent.treeStop,
+        stopTimeout,
+        `${profile.name} did not stop in time for the workspace move.`,
+      );
+      agent.stoppingForMove = false;
+    } catch (error) {
+      // A process that had already exited can't confirm its tree stopped, so
+      // this move is refused; drop the dead entry so later moves aren't stuck on it.
+      if (processExited(agent) && !agent.treeStop) await sessions.close(key);
+      throw error;
+    }
   }
-  if (!agent?.stoppingForMove) await sessions.close(key);
+  if (agent?.stoppingForMove && agent.treeStop)
+    await withTimeout(agent.treeStop, stopTimeout, "").catch(() => {});
+  await sessions.close(key);
 }
 
 export function detachAcp(profile: AcpProfile) {

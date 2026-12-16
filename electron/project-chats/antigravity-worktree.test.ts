@@ -16,7 +16,23 @@ import { agentRuntime } from "../agents";
 import { serveRelayTools, useRelayMcp, verifyRelayToken } from "../relay-mcp";
 import { StartedThreads } from "../started-threads";
 
+const stopTreeControl = vi.hoisted(() => ({ failOnce: false }));
+
 vi.mock("../platform/executables");
+
+vi.mock("../platform/terminate", async (original) => {
+  const actual = await original<typeof import("../platform/terminate")>();
+  return {
+    ...actual,
+    stopProcessTree: (...args: Parameters<typeof actual.stopProcessTree>) => {
+      if (stopTreeControl.failOnce) {
+        stopTreeControl.failOnce = false;
+        return Promise.reject(new Error("Process exit was not confirmed"));
+      }
+      return actual.stopProcessTree(...args);
+    },
+  };
+});
 
 vi.mock("../agents/antigravity/install", async (original) => ({
   ...(await original<object>()),
@@ -85,6 +101,7 @@ beforeEach(async () => {
         "try the current branch": [{ moveToWorktree: { branch: "main" } }],
         "try moving when shutdown fails": [
           { moveToWorktree: { branch: "feature" } },
+          { write: "old-turn.txt" },
         ],
       },
     }),
@@ -102,6 +119,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  stopTreeControl.failOnce = false;
   useRelayMcp(undefined);
   await closeTools?.();
 });
@@ -342,8 +360,37 @@ it("keeps the thread in its checkout when the old process does not confirm exit"
     before.sessions?.antigravity?.thread,
   );
   expect(rejected.queue ?? []).toEqual([]);
+  await expect(readFile(join(repo, "old-turn.txt"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
   expect(git("branch", "--list", "feature")).toBe("");
   expect(git("worktree", "list").trim().split("\n")).toHaveLength(1);
+});
+
+it("still lets a user move close an agent whose earlier stop failed", async () => {
+  const chat = await thread();
+  await send(chat.id, "inspect the original workspace");
+  const before = await answered(chat.id, 2);
+  const original = before.sessions?.antigravity?.thread;
+  const oldPid = Number(original!.split("_")[1]);
+  stopTreeControl.failOnce = true;
+
+  await send(chat.id, "try moving when shutdown fails");
+  await answered(chat.id, 4);
+  await expect(readFile(join(repo, "old-turn.txt"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+
+  await chats.worktrees.move(chat.id);
+  await vi.waitFor(() => expect(() => process.kill(oldPid, 0)).toThrow());
+  const folder = (await chats.get(chat.id)).worktree!.path!;
+  await writeFiles(folder, "worktree");
+  await send(chat.id, "inspect after reconnect");
+  const moved = await answered(chat.id, 6);
+  expect(JSON.parse(moved.messages[5].body)).toEqual(
+    workspace(folder, "worktree"),
+  );
+  expect(moved.sessions?.antigravity?.thread).not.toBe(original);
 });
 
 it("reports a failed ACP start in the worktree and retries there with a new session", async () => {
@@ -431,7 +478,8 @@ it("keeps the session when a branch switch stays in the same folder", async () =
   expect(after.sessions?.antigravity?.thread).toBe(original);
 });
 
-it("can answer in the checkout after a dead reply process prevented a move", async () => {
+it("recovers after a dead reply process prevents a move", async () => {
+  const folder = await existingWorktree();
   const chat = await thread();
   await send(chat.id, "inspect the original workspace");
   const before = await answered(chat.id, 2);
@@ -440,15 +488,49 @@ it("can answer in the checkout after a dead reply process prevented a move", asy
   const crashed = await answered(chat.id, 4);
   expect(crashed.messages[3].status).toBe("failed");
 
-  await send(chat.id, "start the worktree move");
+  await send(chat.id, "try moving when shutdown fails");
   const rejected = await answered(chat.id, 6);
-  expect(rejected.messages[5].status).toBe("cancelled");
+  expect(rejected.messages[5].status).toBe("complete");
+  expect(rejected.messages[5].body).toContain(
+    "exited before its tree could be stopped",
+  );
   expect(rejected.worktree).toBeUndefined();
 
   await send(chat.id, "inspect after reconnect", { parentId });
   const retry = await answered(chat.id, 8);
   expect(retry.messages[7].status).toBe("complete");
   expect(JSON.parse(retry.messages[7].body)).toEqual(
+    workspace(repo, "checkout"),
+  );
+
+  await send(chat.id, "start the worktree move");
+  const moved = await answered(chat.id, 12);
+  expect(moved.worktree?.path).toBe(folder);
+  expect(JSON.parse(moved.messages[11].body)).toEqual(
+    workspace(folder, "worktree"),
+  );
+});
+
+it("refuses a reply move without cancelling it when the main process already crashed", async () => {
+  const chat = await thread();
+  await send(chat.id, "inspect the original workspace");
+  const before = await answered(chat.id, 2);
+  const parentId = before.messages[1].id;
+  await send(chat.id, "simulate a crash");
+  expect((await answered(chat.id, 4)).messages[3].status).toBe("failed");
+
+  await send(chat.id, "try moving when shutdown fails", { parentId });
+  const rejected = await answered(chat.id, 6);
+  expect(rejected.messages[5].status).toBe("complete");
+  expect(rejected.messages[5].body).toContain(
+    "exited before its tree could be stopped",
+  );
+  expect(rejected.worktree).toBeUndefined();
+
+  await send(chat.id, "inspect after reconnect", { parentId });
+  const followUp = await answered(chat.id, 8);
+  expect(followUp.messages[7].status).toBe("complete");
+  expect(JSON.parse(followUp.messages[7].body)).toEqual(
     workspace(repo, "checkout"),
   );
 });
