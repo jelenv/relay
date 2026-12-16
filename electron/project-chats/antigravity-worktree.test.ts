@@ -72,6 +72,7 @@ beforeEach(async () => {
       workspaceSessions,
       turn: [{ workspace: true }],
       turnByRequest: {
+        "simulate a crash": [{ crash: true }],
         "start the worktree move": [
           { moveToWorktree: { branch: "feature" } },
           { write: "old-turn.txt" },
@@ -428,4 +429,26 @@ it("keeps the session when a branch switch stays in the same folder", async () =
   expect(after.worktree?.path).toBe(before.worktree?.path);
   expect(after.worktree?.branch).toBe("other");
   expect(after.sessions?.antigravity?.thread).toBe(original);
+});
+
+it("can answer in the checkout after a dead reply process prevented a move", async () => {
+  const chat = await thread();
+  await send(chat.id, "inspect the original workspace");
+  const before = await answered(chat.id, 2);
+  const parentId = before.messages[1].id;
+  await send(chat.id, "simulate a crash", { parentId });
+  const crashed = await answered(chat.id, 4);
+  expect(crashed.messages[3].status).toBe("failed");
+
+  await send(chat.id, "start the worktree move");
+  const rejected = await answered(chat.id, 6);
+  expect(rejected.messages[5].status).toBe("cancelled");
+  expect(rejected.worktree).toBeUndefined();
+
+  await send(chat.id, "inspect after reconnect", { parentId });
+  const retry = await answered(chat.id, 8);
+  expect(retry.messages[7].status).toBe("complete");
+  expect(JSON.parse(retry.messages[7].body)).toEqual(
+    workspace(repo, "checkout"),
+  );
 });

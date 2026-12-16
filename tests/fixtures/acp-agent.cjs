@@ -162,6 +162,7 @@ async function prompt(m) {
     : text;
   const steps = prefixed ?? lastAsked(request) ?? scenario.turn ?? [];
   for (const step of steps) {
+    if (step.crash) process.exit(1);
     if (step.moveToWorktree)
       say(sessionId, await relayTool("move_to_worktree", step.moveToWorktree));
     if (step.write)

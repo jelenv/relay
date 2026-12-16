@@ -307,8 +307,16 @@ async function clearStoppedAgent(
 ) {
   const sessions = sessionsOf(profile);
   const agent = sessions.get(key);
-  if (agent?.stoppingForMove) await closeAcpSession(profile, key, true);
-  else if (
+  if (agent?.stoppingForMove) {
+    // The move failed. A new turn in the original folder can replace a
+    // dead process, but must still wait for a live one to stop.
+    const { child } = agent.connection;
+    const exited = child.exitCode !== null || child.signalCode;
+    if (exited && !agent.treeStop) await sessions.close(key);
+    else await closeAcpSession(profile, key, true);
+    return;
+  }
+  if (
     profile.provider === "antigravity" &&
     !keepMode &&
     !agent?.busy &&
