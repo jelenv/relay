@@ -4,11 +4,16 @@ import { cancelGrace, TurnText } from "../turn-kit";
 import type { AgentOptions } from "../types";
 import type { Settled } from "../line-connection";
 import { AgentRequests } from "./agent-requests";
-import { AcpRequestError } from "./connection";
+import { AcpRequestError, type AcpConnection } from "./connection";
 import type { AcpProfile } from "./profiles";
 import { AUTH_REQUIRED, type AcpPromptResult } from "./protocol";
 import { imageBlocks, mcpServers, promptBlocks } from "./prompt";
-import { acquireTurnAgent, openSession, type AcpAgent } from "./sessions";
+import {
+  acquireTurnAgent,
+  openSession,
+  workspaceMoveStop,
+  type AcpAgent,
+} from "./sessions";
 import { applySettings } from "./settings";
 import { gaveUpOnRefusals } from "./read-only";
 import { PromptSteering, type KeptRun } from "./steering";
@@ -116,12 +121,21 @@ const promptRequests = (agent: AcpAgent, sessionId: () => string) => ({
   keep: (run: KeptRun) => agent.keep(run),
 });
 
+function cancelPrompt(
+  connection: AcpConnection,
+  sessionId: string | undefined,
+  signal: AbortSignal,
+) {
+  if (sessionId && signal.reason !== workspaceMoveStop)
+    connection.notify("session/cancel", { sessionId });
+}
+
 async function runAcpTurn(
   profile: AcpProfile,
   options: AgentOptions,
   observe?: Observe,
 ): Promise<string> {
-  const { signal, job } = options;
+  const { signal, job, onText } = options;
   const name = agentName(profile.provider);
   signal.throwIfAborted();
   if (job.kind === "compact" && !profile.compact)
@@ -173,9 +187,7 @@ async function runAcpTurn(
   };
 
   let sessionId = agent.session?.id;
-  const cancel = () => {
-    if (sessionId) connection.notify("session/cancel", { sessionId });
-  };
+  const cancel = () => cancelPrompt(connection, sessionId, signal);
   turnAbort.signal.addEventListener("abort", cancel, { once: true });
 
   const requests = new AgentRequests(
@@ -237,7 +249,7 @@ async function runAcpTurn(
     reportUsage(options, profile, result, speed);
     if (!signal.aborted && refusals.endedBy(result, turn.answer()))
       throw gaveUpOnRefusals(name);
-    const answer = finish(result, turn, profile, name, calls.size > 0, options.onText);
+    const answer = finish(result, turn, profile, name, calls.size > 0, onText);
     if (options.interactionMode === "plan" && answer.trim())
       options.onPlan?.(answer);
     return answer;

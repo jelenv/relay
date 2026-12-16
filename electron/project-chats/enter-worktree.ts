@@ -1,9 +1,17 @@
 // A thread's agent moving it into a worktree in the middle of its answer.
 
+import { randomUUID } from "node:crypto";
+import { errorMessage } from "../../shared/error-message";
 import type { ChatWorktree, ProjectChat } from "../../shared/projects";
 import { threadsSharing } from "../../shared/projects";
 import { sentAgent } from "../../shared/recipient";
 import { noteWorkspaceMove } from "../../shared/workspace-moves";
+import { agentRuntime } from "../agents";
+import {
+  assertAntigravityCanMove,
+  cancelAntigravityTurn,
+  workspaceMoveStop,
+} from "../agents/acp";
 import {
   copyIntoWorktree,
   createWorktree,
@@ -11,9 +19,12 @@ import {
   fetchStart,
   newBranchProblem,
 } from "../git/worktrees";
+import type { ActiveChat } from "./active";
 import { carriedOn } from "./carry-on";
 import type { ChatCore } from "./core";
-import { endAnswerAfterMove } from "./start-folder";
+import { holdQueueBack } from "./queue";
+import { dropAntigravitySessions } from "./sessions";
+import { endAnswerAfterMove, queueCarryOn } from "./start-folder";
 import type { WorktreeSetup } from "./worktree-setup";
 import type { ThreadWorktrees } from "./worktrees";
 
@@ -44,34 +55,43 @@ export class WorktreeEntry {
    * whoever works there, or one of its own from the checkout's commit, with
    * a copy of its uncommitted edits when `uncommitted`. Unlike `move`, the
    * project folder keeps its edits, since other threads may be at work
-   * there. The agent runs the setup of a folder Relay made itself, as
-   * nothing else may run in the middle of its answer.
+   * there. The agent runs a new folder's setup during its answer. Relay
+   * runs setup for Antigravity before opening its replacement session.
    */
   enter(id: string, request: WorktreeRequest) {
     return this.core.control(id, async () => {
       const chat = await this.core.storage.load(id);
       await this.assertInProjectFolder(chat);
       const root = await this.core.projects.root(chat.projectId);
+      const active = this.core.active.get(id);
+      const caller = active?.input ?? chat.lastInput;
+      const provider = caller && sentAgent(caller);
+      const antigravity =
+        active?.input && provider === "antigravity" ? active : undefined;
       const { copied, existing, freshFolder } = await this.enteredWorktree(
         chat,
         root,
         request,
-        "agent",
-      );
+        antigravity,
+      ).catch(async (error) => {
+        await this.reportStoppedMove(chat, antigravity, error);
+        throw error;
+      });
       const made = { ...chat.worktree!, path: chat.worktree!.path! };
-      // The agent that asked knows; the thread's other agents hear it next time.
-      const active = this.core.active.get(id);
-      const caller = active?.input ?? chat.lastInput;
-      const asker = caller ? `${sentAgent(caller)}:main` : undefined;
+      const asker = provider
+        ? `${provider}:${antigravity?.input?.parentId ?? "main"}`
+        : undefined;
+      // Antigravity's next session couldn't hear the tool's reply.
       const owed = Object.keys(chat.scopeHeard ?? {}).filter(
-        (key) => key !== asker,
+        (key) => antigravity || key !== asker,
       );
+      if (antigravity && asker && !owed.includes(asker)) owed.push(asker);
       noteWorkspaceMove(chat, {
         how: "moved",
         to: made.path,
         ...(made.branch ? { branch: made.branch } : {}),
         unasked: true,
-        ...(caller ? { by: sentAgent(caller) } : {}),
+        ...(provider ? { by: provider } : {}),
       });
       if (owed.length)
         chat.movedIn = {
@@ -81,13 +101,15 @@ export class WorktreeEntry {
           ...whatCameAlong(request.uncommitted, existing),
         };
       await this.core.storage.save(chat);
-      await active?.moved?.(made.path);
+      if (!antigravity) await active?.moved?.(made.path);
       // Whoever made the folder sets it up; the agent waits for a run going.
       if (!freshFolder) await this.setup.settled(made.path);
       const sharing = threadsSharing(this.core.store.get().chats ?? [], chat);
-      const setup = freshFolder && this.setup.command(chat);
+      const setup = !antigravity && freshFolder && this.setup.command(chat);
       const env = await this.setup.env(chat);
-      const endNow = endAnswerAfterMove(caller && sentAgent(caller), made.path);
+      const endNow = antigravity
+        ? undefined
+        : endAnswerAfterMove(provider, made.path);
       return {
         folder: made.path,
         branch: made.branch,
@@ -102,6 +124,82 @@ export class WorktreeEntry {
         ...(endNow ? { endThisAnswer: endNow } : {}),
       };
     });
+  }
+
+  /** The stopped agent can no longer show an MCP error in its answer. */
+  private async reportStoppedMove(
+    chat: ProjectChat,
+    antigravity: ActiveChat | undefined,
+    error: unknown,
+  ) {
+    if (antigravity?.abort.signal.reason !== workspaceMoveStop) return;
+    await antigravity.ended;
+    holdQueueBack(chat);
+    const message = antigravity.answer?.();
+    if (message) {
+      (message.trace ??= []).push({
+        kind: "commentary",
+        id: randomUUID(),
+        text: `Could not move to a worktree. ${errorMessage(error)}`,
+      });
+      message.version++;
+      this.core.emit({ chatId: chat.id, message: structuredClone(message) });
+    }
+    await this.core.storage.save(chat);
+  }
+
+  /** Stops the old process before Git creates a folder for a move it may have to refuse. */
+  private async stopAntigravity(chat: ProjectChat, antigravity?: ActiveChat) {
+    const input = antigravity?.input;
+    const saved = [chat.sessions, ...Object.values(chat.replySessions ?? {})];
+    if (
+      !antigravity &&
+      !saved.some((sessions) => sessions?.antigravity?.thread)
+    )
+      return;
+    const keys = this.core.sessions.of(chat.id);
+    assertAntigravityCanMove(keys);
+    const activeKey = antigravity
+      ? this.core.sessions.key(chat.id, input?.parentId ?? undefined)
+      : undefined;
+    const otherKeys = keys.filter((key) => key !== activeKey);
+    const runtime = agentRuntime("antigravity");
+    // Stop idle sibling processes before aborting the active turn so a failed
+    // sibling stop refuses the move cleanly over MCP without cancelling it.
+    for (const key of otherKeys)
+      await runtime.closeSession(key, { waitForExit: true });
+    const carryOn = !!input && !antigravity.abort.signal.aborted;
+    if (carryOn) {
+      antigravity.keepsQueue = true;
+      antigravity.abort.abort(workspaceMoveStop);
+    }
+    // Antigravity can accept a new cwd on resume while keeping the old
+    // command directory. End its old turn before publishing the move.
+    if (activeKey && keys.includes(activeKey)) {
+      try {
+        await runtime.closeSession(activeKey, { waitForExit: true });
+      } catch (error) {
+        if (carryOn) cancelAntigravityTurn(activeKey);
+        throw error;
+      }
+    }
+    await antigravity?.ended;
+    await this.core.sessions.keepSubagents(chat.id);
+    for (const key of keys) await runtime.closeSession(key);
+    return carryOn ? input : undefined;
+  }
+
+  private claimEntry(
+    chat: ProjectChat,
+    worktree: ChatWorktree,
+    antigravity: ActiveChat | undefined,
+    interruptedInput: ProjectChat["lastInput"],
+  ) {
+    if (antigravity && !this.core.active.hasSide(chat.id))
+      this.core.sessions.close(chat.id);
+    if (interruptedInput)
+      queueCarryOn(chat, interruptedInput, "antigravity", worktree.path!);
+    return this.claim(chat, worktree, antigravity ? "relay" : "agent");
   }
 
   /**
@@ -156,8 +254,7 @@ export class WorktreeEntry {
     chat: ProjectChat,
     root: string,
     { branch, uncommitted: copy }: WorktreeRequest,
-    /** Who runs the setup of a folder Relay makes: the agent now, or Relay with the next turn. */
-    setsUp: "agent" | "relay",
+    antigravity: ActiveChat | undefined,
   ) {
     const found = branch ? await existingBranch(root, branch) : undefined;
     if (branch && found) {
@@ -171,6 +268,7 @@ export class WorktreeEntry {
         );
       // Outside the queue, like a thread carrying a branch on with its first message.
       await fetchStart(root, { on: branch });
+      const interruptedInput = await this.stopAntigravity(chat, antigravity);
       return this.repo.inRepoSettled(root, async () => {
         const worktree = await carriedOn(
           this.core,
@@ -180,13 +278,14 @@ export class WorktreeEntry {
           branch,
           chat.title,
         );
-        await this.claim(chat, worktree, setsUp);
+        await this.claimEntry(chat, worktree, antigravity, interruptedInput);
         const freshFolder = worktree.setup === "pending";
         return { copied: 0, existing: true, freshFolder };
       });
     }
     const problem = branch && (await newBranchProblem(root, branch));
     if (problem) throw new Error(problem);
+    const interruptedInput = await this.stopAntigravity(chat, antigravity);
     return this.repo.inRepo(root, async () => {
       const { worktree, copied } = copy
         ? await copyIntoWorktree(
@@ -206,7 +305,7 @@ export class WorktreeEntry {
             ),
             copied: 0,
           };
-      await this.claim(chat, worktree, setsUp);
+      await this.claimEntry(chat, worktree, antigravity, interruptedInput);
       return { copied, existing: false, freshFolder: true };
     });
   }
@@ -217,6 +316,7 @@ export class WorktreeEntry {
     worktree: ChatWorktree,
     setsUp: "agent" | "relay",
   ) {
+    dropAntigravitySessions(chat);
     const { included: _, ...kept } = worktree;
     chat.worktree = setsUp === "relay" ? worktree : { ...kept, setup: "done" };
     chat.branch = worktree.branch;

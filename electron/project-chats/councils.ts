@@ -24,6 +24,7 @@ import { checkOutRound } from "../deep-review/fix-here";
 import { noteWorkspaceMove } from "../../shared/workspace-moves";
 import { chatSummary } from "./chat-summaries";
 import type { ChatCore } from "./core";
+import { dropAntigravitySessions } from "./sessions";
 
 /** A deep review's own thread and a pull request's work where their latest checked-out round does. */
 const followsReviews = (chat: ProjectChat) =>
@@ -185,6 +186,7 @@ export class Councils {
           owed: [...new Set([...(chat.movedIn?.owed ?? []), ...owed])],
           selected: true,
         };
+      dropAntigravitySessions(chat);
       this.core.sessions.close(id);
       await this.core.storage.save(chat);
       return chatSummary(chat);

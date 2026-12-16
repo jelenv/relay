@@ -228,6 +228,58 @@ it.each(Object.keys(resolvers) as (keyof typeof resolvers)[])(
   },
 );
 
+it("clears only Antigravity's main and reply sessions when selecting another folder", async () => {
+  vi.mocked(core.active.has).mockReturnValue(false);
+  await worktrees.agents.refresh(chat);
+  chat.sessions = {
+    antigravity: { thread: "worktree" },
+    codex: { thread: "codex-main" },
+  };
+  chat.replySessions = {
+    answer: {
+      antigravity: { thread: "worktree-reply" },
+      claude: { thread: "claude-reply" },
+    },
+  };
+
+  await worktrees.agents.select("chat", recovered);
+  expect(chat.sessions.antigravity?.thread).toBe("worktree");
+
+  await worktrees.agents.select("chat", null);
+  expect(chat.sessions).toEqual({ codex: { thread: "codex-main" } });
+  expect(chat.replySessions.answer).toEqual({
+    claude: { thread: "claude-reply" },
+  });
+});
+
+it("drops Antigravity sessions and closes idle sessions when a followed worktree disappears", async () => {
+  vi.mocked(core.active.has).mockReturnValue(false);
+  chat.activeAgentWorktree = {
+    path: recovered,
+    gitdir: "original",
+    followed: true,
+  };
+  chat.sessions = {
+    antigravity: { thread: "followed-main" },
+    codex: { thread: "codex-main" },
+  };
+  chat.replySessions = {
+    answer: {
+      antigravity: { thread: "followed-reply" },
+      claude: { thread: "claude-reply" },
+    },
+  };
+
+  git("worktree", "remove", recovered);
+  await worktrees.agents.refresh(chat, true);
+  expect(chat.activeAgentWorktree).toBeUndefined();
+  expect(chat.sessions).toEqual({ codex: { thread: "codex-main" } });
+  expect(chat.replySessions.answer).toEqual({
+    claude: { thread: "claude-reply" },
+  });
+  expect(core.sessions.close).toHaveBeenCalledWith("chat");
+});
+
 it("keeps discovered worktrees inactive until selected, and keeps that selection when another is discovered", async () => {
   delete chat.activeAgentWorktree;
   vi.mocked(core.active.has).mockReturnValue(false);

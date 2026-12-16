@@ -22,7 +22,7 @@ import {
 } from "./protocol";
 import { AsyncQueue } from "../util/async-queue";
 import { readOnlyHook } from "./read-only-tools";
-import { terminate } from "../platform/terminate";
+import { stopProcessTree, terminate } from "../platform/terminate";
 import { errorMessage } from "../../shared/error-message";
 import { LineBuffer } from "../util/line-buffer";
 
@@ -307,6 +307,7 @@ export class ProcessSession extends HostSession {
   private closing = false;
   private group = false;
   private stopByInput = false;
+  private treeStop?: Promise<void>;
 
   launch(spec: ProcessSpec) {
     // Windows has no process groups; stopping the group there is taskkill /T.
@@ -397,6 +398,16 @@ export class ProcessSession extends HostSession {
 
   async call(method: string): Promise<unknown> {
     if (method === "pid") return this.child?.pid;
+    if (method === "stopTree" && this.child && this.group) {
+      this.treeStop ??= stopProcessTree(this.child, {
+        waitForExit: true,
+      }).catch((error) => {
+        this.treeStop = undefined;
+        throw error;
+      });
+      await this.treeStop;
+      return;
+    }
     throw new Error(`A process session takes no ${method} call.`);
   }
 }

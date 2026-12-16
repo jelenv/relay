@@ -1489,6 +1489,16 @@ it("keeps where a session not told of an earlier move yet started, when the revi
     id: "review",
     projectId,
     messages: [],
+    sessions: {
+      antigravity: { thread: "old-main" },
+      claude: { thread: "claude-main" },
+    },
+    replySessions: {
+      reply: {
+        antigravity: { thread: "old-reply" },
+        codex: { thread: "codex-reply" },
+      },
+    },
     scopeHeard: { "claude:main": "x" },
     // Codex wasn't told it left the first folder yet.
     movedIn: {
@@ -1514,6 +1524,10 @@ it("keeps where a session not told of an earlier move yet started, when the revi
     to: there,
     owed: ["codex:main", "claude:main"],
     selected: true,
+  });
+  expect(chat.sessions).toEqual({ claude: { thread: "claude-main" } });
+  expect(chat.replySessions?.reply).toEqual({
+    codex: { thread: "codex-reply" },
   });
 });
 

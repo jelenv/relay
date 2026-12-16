@@ -10,6 +10,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { connect } from "node:net";
 import { AgentHosts, type HostedQuery } from "./client";
 import { HostedChild } from "./child";
 import type { Asks, Entry } from "./protocol";
@@ -79,10 +80,10 @@ afterEach(async () => {
     } catch {}
     await expect.poll(() => alive(Number(pid))).toBe(false);
   }
-  await rm(dir, { recursive: true, force: true });
+  await rm(dir, { recursive: true, force: true, maxRetries: 20 });
 });
 
-afterAll(() => rm(root, { recursive: true, force: true }));
+afterAll(() => rm(root, { recursive: true, force: true, maxRetries: 20 }));
 
 const hostsFor = () => {
   const hosts = new AgentHosts(join(root, "hosts"), script);
@@ -253,6 +254,55 @@ it("gives a process back after a restart with what it said meanwhile, and keeps 
   );
   back.write("again");
   await echoed;
+});
+
+it("confirms a hosted process tree stopped even when a descendant ignores SIGTERM", async () => {
+  const listener = `
+    process.on("SIGTERM", () => {});
+    const server = require("node:net").createServer();
+    server.listen(0, "127.0.0.1", () => console.log(server.address().port));
+  `;
+  const parent = `
+    require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(listener)}], {
+      stdio: ["ignore", "inherit", "inherit"]
+    });
+    setInterval(() => {}, 1000);
+  `;
+  const running = await hostsFor().openProcess({
+    key: "process-tree",
+    meta: {},
+    process: {
+      command: process.execPath,
+      args: ["-e", parent],
+      cwd: root,
+      env: { ...process.env } as Record<string, string>,
+      group: true,
+    },
+  });
+  const port = await new Promise<number>((resolve) =>
+    running.read({
+      entry: (entry) => {
+        if (entry.kind === "line") resolve(Number(entry.text));
+      },
+    }),
+  );
+  const pid = (await running.pid())!;
+  expect(alive(pid)).toBe(true);
+  await running.stopTree(8000);
+  expect(alive(pid)).toBe(false);
+  await expect(
+    new Promise((resolve, reject) => {
+      const socket = connect(port, "127.0.0.1");
+      socket.once("connect", () => {
+        socket.destroy();
+        reject(new Error("The descendant still accepts connections."));
+      });
+      socket.once("error", (error) =>
+        resolve((error as NodeJS.ErrnoException).code),
+      );
+    }),
+  ).resolves.toBe("ECONNREFUSED");
+  running.close();
 });
 
 it("starts a new host when the one of its own build was told to drain by another build", async () => {

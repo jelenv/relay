@@ -14,6 +14,7 @@ import {
   recoverAgentWorktrees,
   threadWorktreePaths,
 } from "./agent-worktrees";
+import { dropAntigravitySessions } from "./sessions";
 import type { ChatCore } from "./core";
 import type { Councils } from "./councils";
 import { assertHere } from "./handoff";
@@ -73,7 +74,12 @@ export class AgentWorkspaces {
         return;
       if (worktrees.length) chat.agentWorktrees = worktrees;
       else delete chat.agentWorktrees;
-      followAgentWorkspace(chat, active);
+      if (
+        followAgentWorkspace(chat, active) &&
+        !this.core.active.has(chat.id) &&
+        !this.core.active.hasSide(chat.id)
+      )
+        this.core.sessions.close(chat.id);
       await this.core.storage.save(chat);
     })().catch((error) => {
       this.refreshed.delete(chat.id);
@@ -187,6 +193,7 @@ export class AgentWorkspaces {
         ...(selected ? { to: selected.path } : {}),
         ...(selected?.branch ? { branch: selected.branch } : {}),
       });
+      dropAntigravitySessions(chat);
       this.core.sessions.close(id);
       await this.core.storage.save(chat);
       return chatSummary(chat);

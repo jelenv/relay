@@ -55,23 +55,43 @@ export function terminate(
 }
 
 /** Stop a detached command and its descendants before filesystem cleanup. */
-export async function stopProcessTree(child: Stoppable): Promise<void> {
+export async function stopProcessTree(
+  child: Stoppable,
+  { waitForExit = false } = {},
+): Promise<void> {
+  if (waitForExit && (child.exitCode !== null || child.signalCode))
+    throw new Error("The process exited before its tree could be stopped.");
   if (!child.pid) return;
+  const exited = waitForExit
+    ? new Promise<void>((resolve) => child.once("exit", resolve))
+    : undefined;
   const pid = child.pid;
   if (process.platform === "win32") {
-    await new Promise<void>((resolve) => {
+    await new Promise<void>((resolve, reject) => {
       const killer = spawn("taskkill", ["/PID", String(pid), "/T", "/F"], {
         windowsHide: true,
         stdio: "ignore",
       });
-      killer.once("error", () => {
+      killer.once("error", (error) => {
+        if (waitForExit) return reject(error);
         child.kill();
         resolve();
       });
-      killer.once("close", () => resolve());
+      killer.once("close", (code) => {
+        if (waitForExit && code !== 0)
+          return reject(
+            new Error(
+              `Could not stop the process tree (taskkill exited with ${code}).`,
+            ),
+          );
+        resolve();
+      });
     });
-    return;
-  }
+  } else await stopGroup(pid, waitForExit);
+  await exited;
+}
+
+async function stopGroup(pid: number, waitForExit: boolean) {
   const signal = (name: NodeJS.Signals | 0) => {
     try {
       process.kill(-pid, name);
@@ -85,11 +105,16 @@ export async function stopProcessTree(child: Stoppable): Promise<void> {
       throw error;
     }
   };
-  if (!signal("SIGTERM")) return;
-  const until = Date.now() + 2000;
-  while (Date.now() < until) {
-    if (!signal(0)) return;
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  signal("SIGKILL");
+  const waitUntilGone = async () => {
+    const until = Date.now() + 2000;
+    while (Date.now() < until) {
+      if (!signal(0)) return true;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    return !signal(0);
+  };
+  if (!signal("SIGTERM") || (await waitUntilGone())) return;
+  if (!signal("SIGKILL") || !waitForExit) return;
+  if (!(await waitUntilGone()))
+    throw new Error("The process group did not stop.");
 }

@@ -31,9 +31,16 @@ export function endAnswerAfterMove(
 }
 
 /** A message already waiting for the agent opens its next session in the new folder anyway. */
-function agentHasQueued(chat: ProjectChat, provider: AgentProvider) {
+function agentHasQueued(
+  chat: ProjectChat,
+  provider: AgentProvider,
+  parentId?: string | null,
+) {
   return !!chat.queue?.some(
-    (q) => !q.compact && !q.input.parentId && recipient(q.input) === provider,
+    (q) =>
+      !q.compact &&
+      (q.input.parentId ?? null) === (parentId ?? null) &&
+      recipient(q.input) === provider,
   );
 }
 
@@ -48,7 +55,7 @@ export function queueCarryOn(
   provider: AgentProvider,
   folder: string,
 ) {
-  if (agentHasQueued(chat, provider)) return;
+  if (agentHasQueued(chat, provider, answered.parentId)) return;
   const input: ProjectChatSend = {
     id: randomUUID(),
     body: `You work in ${folder} now, and your file tools reach it. Carry on with what you were doing there; if it's already done, say so briefly.`,
@@ -61,6 +68,9 @@ export function queueCarryOn(
     to: provider,
     runtimeMode: answered.runtimeMode,
     interactionMode: answered.interactionMode,
+    ...(answered.parentId ? { parentId: answered.parentId } : {}),
+    ...(answered.images?.length ? { images: answered.images } : {}),
+    ...(answered.audio?.length ? { audio: answered.audio } : {}),
     fromThread: { id: chat.id, name: "Relay" },
   };
   chat.queue = [{ input, created: Date.now() }, ...(chat.queue ?? [])];

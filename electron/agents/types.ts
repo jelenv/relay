@@ -214,7 +214,7 @@ export interface AgentRuntime {
   /** Runs a turn and resolves with its final answer. */
   run(options: AgentOptions): Promise<string>;
   /** Lets go of the live session kept under `key`, if any. */
-  closeSession(key: string): Promise<void>;
+  closeSession(key: string, options?: { waitForExit?: boolean }): Promise<void>;
   /**
    * Restarts the live session under `key` on the same conversation at once,
    * saying what it loaded differently. Without this, reloading closes the

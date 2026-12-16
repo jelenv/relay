@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { HostedChild } from "../../agent-host/child";
 import { executableCommand } from "../../platform/executables";
+import { stopProcessTree } from "../../platform/terminate";
 import { withTimeout } from "../../util/timeout";
 import { signedOutError } from "../errors";
 import { HostedAgent } from "../hosted-agent";
@@ -9,32 +10,15 @@ import { highestRequestId, replayLines } from "../hosted-replay";
 import { withWorktreeEnv } from "../worktree-env";
 import { hearCommands } from "./commands";
 import { AcpConnection, AcpRequestError } from "./connection";
+import { capsSchema, initialize, type AcpCaps } from "./initialize";
 import type { AcpProfile, AcpProvider } from "./profiles";
 import type { AgentOptions } from "../types";
 import {
-  ACP_VERSION,
   AUTH_REQUIRED,
-  initializeResultSchema,
   sessionResultSchema,
-  signsInItself,
   type AcpSessionState,
 } from "./protocol";
 import { keptRunSchema, type KeptRun } from "./steering";
-
-/** What Relay reads off an agent's `initialize`. */
-const capsSchema = z.object({
-  image: z.boolean(),
-  audio: z.boolean().optional(),
-  http: z.boolean(),
-  load: z.boolean(),
-  resume: z.boolean(),
-  /** The sign-ins it does itself, without the user. */
-  auth: z.array(z.string()),
-  /** Answers ACP's `logout`. */
-  logout: z.boolean().optional(),
-});
-
-type AcpCaps = z.infer<typeof capsSchema>;
 
 /** A session's settings as the agent last reported them. */
 export type AcpSettings = Pick<
@@ -64,11 +48,17 @@ const metaSchema = z
   })
   .loose();
 
-const startTimeout = 60_000;
+const stopTimeout = 8000;
+
+/** The workspace move stops the whole process tree itself. */
+export const workspaceMoveStop = Symbol("workspace move");
 
 /** One agent process and the one session it runs. */
 export class AcpAgent extends HostedAgent<AcpConnection, KeptRun> {
   caps?: AcpCaps;
+  /** A workspace move still needs confirmation that this agent's process tree stopped. */
+  stoppingForMove = false;
+  treeStop?: Promise<void>;
   /** Started for a Read only thread: with the profile's `readOnlyEnv`, without Relay's tools. */
   readOnly = false;
   /** Where its sessions reach Relay's tools, "" for nowhere; unknown for one a Relay before this kept. */
@@ -156,64 +146,6 @@ async function launch(
   return connection;
 }
 
-/** An error reply's message, with the reasons a bare "Internal error" leaves out. */
-function detailOf(error: AcpRequestError) {
-  const reasons = Array.isArray(error.data)
-    ? error.data.flatMap((d) =>
-        d && typeof d.message === "string"
-          ? [`${(d.path ?? []).join(".")}: ${d.message}`]
-          : [],
-      )
-    : [];
-  return [error.message, ...reasons].join("\n");
-}
-
-async function initialize(agent: AcpAgent) {
-  const { connection, profile } = agent;
-  const reply = await withTimeout(
-    connection.request("initialize", {
-      protocolVersion: ACP_VERSION,
-      clientCapabilities: {
-        fs: { readTextFile: false, writeTextFile: false },
-        terminal: false,
-        // Without it OpenCode cancels its question tool before anyone sees it.
-        elicitation: { form: {} },
-      },
-      clientInfo: {
-        name: "relay",
-        title: "Relay",
-        version: "0.1.0",
-      },
-    }),
-    startTimeout,
-    `${profile.name} didn't start in time.`,
-  ).catch((error: Error) => {
-    // It answered, so it's installed: what it said is the problem.
-    if (error instanceof AcpRequestError)
-      throw new Error(
-        `${profile.name} wouldn't start a session for Relay: ${detailOf(error)}`,
-      );
-    throw new Error(
-      `${profile.name} couldn't start its ACP server. ${profile.install}\n\n${error.message}`,
-    );
-  });
-  const init = initializeResultSchema.parse(reply);
-  if (init.protocolVersion !== ACP_VERSION)
-    throw new Error(
-      `${profile.name} speaks ACP version ${init.protocolVersion}; Relay speaks ${ACP_VERSION}. Update ${profile.name}.`,
-    );
-  const caps = init.agentCapabilities;
-  agent.caps = {
-    image: !!caps?.promptCapabilities?.image,
-    audio: !!caps?.promptCapabilities?.audio,
-    http: !!caps?.mcpCapabilities?.http || !!profile.takesHttpMcp,
-    load: !!caps?.loadSession,
-    resume: caps?.sessionCapabilities?.resume != null,
-    auth: (init.authMethods ?? []).filter(signsInItself).map((m) => m.id),
-    logout: caps?.auth?.logout != null,
-  };
-}
-
 /**
  * The process for a thread's session, started and initialized if it isn't
  * running. A thread's runs in the agent host; without a key it's a private
@@ -241,6 +173,7 @@ export async function acquireAcpAgent(
   } = {},
 ): Promise<AcpAgent> {
   const sessions = sessionsOf(profile);
+  if (key) await clearStoppedAgent(profile, key, keepMode);
   const previous = key ? sessions.get(key) : undefined;
   const otherAccount =
     !!previous &&
@@ -268,7 +201,9 @@ export async function acquireAcpAgent(
     const agent = new AcpAgent(profile, await launch(profile, key, cwd, env));
     agent.readOnly = readOnly;
     agent.relayUrl = relayUrl;
-    return agent.start(initialize);
+    return agent.start(async (starting) => {
+      starting.caps = await initialize(starting.connection, starting.profile);
+    });
   });
 }
 
@@ -353,8 +288,91 @@ export async function openSession(
   return { id: found.sessionId, lost: !!id };
 }
 
-export function closeAcpSession(profile: AcpProfile, key: string) {
-  return sessionsOf(profile).close(key);
+/** Waits for the process itself, so its native tools can't act after a workspace move. */
+function stopAcpProcess(agent: AcpAgent): Promise<void> {
+  const { child } = agent.connection;
+  if (child instanceof HostedChild) return child.hosted.stopTree(stopTimeout);
+  return stopProcessTree(child, { waitForExit: true });
+}
+
+function needsNewHost(agent?: AcpAgent) {
+  const child = agent?.connection.child;
+  return child instanceof HostedChild && !child.hosted.canStopTree;
+}
+
+function processExited(agent: AcpAgent) {
+  const { child } = agent.connection;
+  return child.exitCode !== null || !!child.signalCode;
+}
+
+async function clearStoppedAgent(
+  profile: AcpProfile,
+  key: string,
+  keepMode: boolean,
+) {
+  const sessions = sessionsOf(profile);
+  const agent = sessions.get(key);
+  if (agent?.stoppingForMove) {
+    // The move failed. A new turn in the original folder can replace a
+    // dead process, but must still wait for a live one to stop.
+    if (processExited(agent) && !agent.treeStop) await sessions.close(key);
+    else await closeAcpSession(profile, key, true);
+    return;
+  }
+  if (
+    profile.provider === "antigravity" &&
+    !keepMode &&
+    !agent?.busy &&
+    needsNewHost(agent)
+  )
+    await sessions.close(key);
+}
+
+export function assertAcpCanMove(profile: AcpProfile, keys: readonly string[]) {
+  const sessions = sessionsOf(profile);
+  if (keys.some((key) => needsNewHost(sessions.get(key))))
+    throw new Error(
+      `An earlier Relay is still hosting ${profile.name} in this thread. Let this answer finish and send another message before moving.`,
+    );
+}
+
+/** Cancels a running turn when a workspace move aborted it without killing its process. */
+export function cancelAcpTurn(profile: AcpProfile, key: string) {
+  const agent = sessionsOf(profile).get(key);
+  if (agent && !agent.closed && agent.session?.id)
+    agent.connection.notify("session/cancel", { sessionId: agent.session.id });
+}
+
+export async function closeAcpSession(
+  profile: AcpProfile,
+  key: string,
+  waitForExit?: boolean,
+) {
+  const sessions = sessionsOf(profile);
+  const agent = sessions.get(key);
+  if (agent && waitForExit) {
+    agent.stoppingForMove = true;
+    agent.treeStop ??= stopAcpProcess(agent).catch((error) => {
+      agent.treeStop = undefined;
+      throw error;
+    });
+    try {
+      await withTimeout(
+        agent.treeStop,
+        stopTimeout,
+        `${profile.name} did not stop in time for the workspace move.`,
+      );
+      agent.stoppingForMove = false;
+    } catch (error) {
+      // A process that had already exited can't confirm its tree stopped, so
+      // this move is refused; drop the dead entry so later moves aren't stuck on it.
+      if (processExited(agent) && !agent.treeStop) await sessions.close(key);
+      throw error;
+    }
+  }
+  if (agent?.stoppingForMove && agent.treeStop)
+    await withTimeout(agent.treeStop, stopTimeout, "").catch(() => {});
+  await sessions.close(key);
 }
 
 export function detachAcp(profile: AcpProfile) {
@@ -411,6 +429,8 @@ export function reattachAcp(
     // chat still names the original session.
     if (profile.provider === "antigravity" && meta.run?.compaction) return;
     const { info } = found;
+    if (profile.provider === "antigravity" && found.draining && !info.open)
+      return;
     const child = new HostedChild(found.attachProcess(), (entries) => {
       connection.continueAfter(
         Math.max(meta.run?.id ?? 0, highestRequestId(entries)),

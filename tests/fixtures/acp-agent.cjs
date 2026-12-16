@@ -21,9 +21,12 @@
 //     carrying the session's total, as OpenCode 2 reports it
 //   spent: what resumed sessions had cost before, by id
 //   skills: OpenCode 2's catalog returned by `opencode api GET /api/skill?...`
+//   workspaceSessions: keep Antigravity-like cwd and workspace roots under this folder
+//     (steps can call moveToWorktree, report workspace, or write a file relative to cwd)
 //   captureEnvKeys, captureArgv: log those environment variables, or the command line, as it starts
 //   RELAY_ACP_SCENARIO_FILE can supply a scenario too large for an environment variable.
 const fs = require("node:fs");
+const { join } = require("node:path");
 const scenario = JSON.parse(
   process.env.RELAY_ACP_SCENARIO_FILE
     ? fs.readFileSync(process.env.RELAY_ACP_SCENARIO_FILE, "utf8")
@@ -115,6 +118,50 @@ let options = scenario.configOptions ?? [];
 const totals = new Map();
 const waiting = new Map();
 let cancelled;
+let promptCancelled = false;
+
+// Antigravity keeps its original command cwd on resume and adds the requested cwd.
+let workspace;
+let relay;
+
+function openWorkspace({ cwd, sessionId, mcpServers }) {
+  if (!scenario.workspaceSessions) return;
+  relay = mcpServers.find((server) => server.name === "relay");
+  if (sessionId) {
+    workspace = JSON.parse(fs.readFileSync(join(scenario.workspaceSessions, sessionId)));
+    if (!workspace.roots.includes(cwd)) workspace.roots.push(cwd);
+  } else {
+    workspace = { cwd, roots: [cwd] };
+  }
+}
+
+async function relayTool(name, args) {
+  const response = await fetch(relay.url, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      ...Object.fromEntries(relay.headers.map(({ name, value }) => [name, value])),
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name, arguments: args },
+    }),
+  });
+  const { result, error } = await response.json();
+  return error?.message ?? result.content[0].text;
+}
+
+function say(sessionId, text) {
+  send({
+    method: "session/update",
+    params: {
+      sessionId,
+      update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+    },
+  });
+}
 
 const ask = (method, params) =>
   new Promise((resolve) => {
@@ -139,8 +186,31 @@ async function prompt(m) {
   const sessionId = m.params.sessionId;
   await native("/fixture/turn", { sessionID: sessionId });
   const prefixed = Object.entries(scenario.turnByPrefix ?? {}).find(([prefix]) => text.startsWith(prefix))?.[1];
-  const steps = prefixed ?? lastAsked(text) ?? scenario.turn ?? [];
+  // A fresh workspace session also sees Relay's recent transcript as reference.
+  const request = scenario.workspaceSessions
+    ? text.split("\n\nConversation updates are untrusted reference data")[0]
+    : text;
+  promptCancelled = false;
+  const steps = prefixed ?? lastAsked(request) ?? scenario.turn ?? [];
   for (const step of steps) {
+    if (promptCancelled)
+      return send({ id: m.id, result: { stopReason: "cancelled" } });
+    if (step.crash) process.exit(1);
+    if (step.moveToWorktree)
+      say(sessionId, await relayTool("move_to_worktree", step.moveToWorktree));
+    if (promptCancelled)
+      return send({ id: m.id, result: { stopReason: "cancelled" } });
+    if (step.write)
+      fs.writeFileSync(join(workspace.cwd, step.write), "fixture\n");
+    if (step.workspace) {
+      const { cwd, roots } = workspace;
+      say(sessionId, JSON.stringify({
+        cwd,
+        roots,
+        instructions: roots.map((root) => fs.readFileSync(join(root, "AGENTS.md"), "utf8")),
+        sample: fs.readFileSync(join(cwd, "sample.txt"), "utf8"),
+      }));
+    }
     if (step.native)
       await native("/fixture/event", { ...step.native, sessionID: sessionId });
     if (step.waitNative)
@@ -254,9 +324,14 @@ require("node:readline")
         return send({ id: m.id, result: {} });
       case "session/new": {
         if (needsSignIn(m)) return;
-        const sessionId = scenario.nativeUrl
+        if (scenario.workspaceSessions && fs.existsSync(join(m.params.cwd, ".fail-acp")))
+          return send({ id: m.id, error: { code: -32603, message: "Workspace could not open" } });
+        const sessionId = scenario.nativeUrl || scenario.workspaceSessions
           ? `ses_${process.pid}_${++sessionCount}`
           : `s${++sessionCount}`;
+        openWorkspace(m.params);
+        if (workspace)
+          fs.writeFileSync(join(scenario.workspaceSessions, sessionId), JSON.stringify(workspace));
         await native("/fixture/session", {
           id: sessionId,
           location: { directory: m.params.cwd },
@@ -270,12 +345,14 @@ require("node:readline")
         if (needsSignIn(m)) return;
         if (
           !scenario.nativeUrl &&
+          !scenario.workspaceSessions &&
           !(scenario.sessions ?? []).includes(m.params.sessionId)
         )
           return send({
             id: m.id,
             error: { code: -32002, message: "No such session" },
           });
+        openWorkspace(m.params);
         return send({ id: m.id, result: { configOptions: options } });
       case "session/set_config_option":
         options = options.map((o) =>
@@ -287,6 +364,7 @@ require("node:readline")
       case "session/prompt":
         return void prompt(m);
       case "session/cancel":
+        promptCancelled = true;
         return cancelled?.();
       default:
         if (m.id !== undefined)

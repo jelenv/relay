@@ -3,6 +3,7 @@ import type { ClientMessage, Entry, SessionInfo } from "./protocol";
 
 /** What a hosted process needs of the connection to its host. */
 export interface ProcessLink {
+  readonly draining?: boolean;
   send(message: ClientMessage): void;
   call(
     session: string,
@@ -86,6 +87,16 @@ export class HostedProcess {
       .call(this.id, "pid", [], 5000)
       .then((pid) => (typeof pid === "number" ? pid : undefined))
       .catch(() => undefined);
+  }
+
+  /** Stops the process tree and waits for the host to confirm it. */
+  async stopTree(timeout: number) {
+    await this.connection.call(this.id, "stopTree", [], timeout);
+  }
+
+  /** A host from another build can be missing the process-tree stop call. */
+  get canStopTree() {
+    return !this.connection.draining;
   }
 
   close() {

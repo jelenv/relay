@@ -4,7 +4,10 @@ import type { AcpProfile } from "./profiles";
 import { runAcp } from "./run";
 import { acquireTurnAgent, type AcpAgent } from "./sessions";
 
-vi.mock("./sessions", () => ({ acquireTurnAgent: vi.fn() }));
+vi.mock("./sessions", async (original) => ({
+  ...(await original<typeof import("./sessions")>()),
+  acquireTurnAgent: vi.fn(),
+}));
 
 afterEach(() => vi.useRealTimers());
 
