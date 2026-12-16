@@ -91,6 +91,29 @@ it("does not replay imported history to a session that already heard it, or prep
   ).toBe("/help");
 });
 
+it("says a fork from VS Code may carry on there", () => {
+  const answer = message("answer", "Done.");
+  const input = setup([answer]);
+  input.chat.forkedAt = answer.id;
+  input.chat.fromTerminal = {
+    provider: "claude",
+    session: "editor",
+    how: "forked",
+    open: true,
+    vscode: true,
+    through: answer.id,
+  };
+  const { prompt } = turnPrompt({
+    ...input,
+    provider: "claude",
+    fork: { from: answer },
+  });
+  expect(prompt).toContain(
+    "continues a copy of your session from VS Code, cut after your answer above.",
+  );
+  expect(prompt).toContain("Work may continue there");
+});
+
 it("numbers browser comments after the screenshots of missed messages, which go out first", () => {
   const shot = (id: string) => ({
     id,
@@ -131,4 +154,71 @@ it("numbers browser comments after the screenshots of missed messages, which go 
   expect(
     turnPrompt({ ...input, question: "/review", command: true }).prompt,
   ).toBe("/review");
+});
+
+it("neutralizes Antigravity's commands in quoted history, notes and PR code, leaving paths and the request alone", () => {
+  const line =
+    "Goals /goal, `/swarm` and (/teamwork), see /src/app.ts, /tmp, dir /s and GET /plans";
+  const base = setup([
+    message("ask", "/plan start"),
+    message("reply", line),
+    message("multiline", "first\n/compact"),
+  ]);
+  delete base.chat.fromTerminal;
+  base.chat.setupNote = "Setup printed: run /learn next";
+  const note: ChatMessage = {
+    ...message("handoff", 'Earlier turn mentioned "/goal" and /src/index.ts'),
+    role: "assistant",
+    provider: "claude",
+  };
+  const agy = turnPrompt({
+    ...base,
+    provider: "antigravity",
+    question: "Explain /goal vs /src/app.ts",
+    note,
+    evidence: { lines: ["+ // try /browser here"] },
+  });
+  const afterRequest = agy.prompt.slice(agy.prompt.indexOf("\n"));
+  expect(agy.prompt).toContain("My request: Explain /goal vs /src/app.ts");
+  for (const kept of [
+    "/src/app.ts",
+    "/src/index.ts",
+    "/tmp",
+    "dir /s",
+    "/plans",
+  ])
+    expect(afterRequest).toContain(kept);
+  expect(afterRequest).not.toMatch(
+    /(?:^|[^\w/.:-]|\\n)\/(?:goal|swarm|teamwork|plan|compact|learn|browser)\b/u,
+  );
+  expect(afterRequest).toContain("/\u2060browser");
+
+  const codex = turnPrompt({ ...base, provider: "codex", note });
+  expect(codex.prompt).toContain("/goal");
+  expect(codex.prompt).not.toContain("\u2060");
+});
+
+it("sends a VS Code chat's request alone once nothing comes with it", () => {
+  const input = setup([message("m1", "Earlier")]);
+  input.session = { thread: "original", through: "m1" };
+  const vscode = {
+    ...input.chat.fromTerminal!,
+    how: "resumed" as const,
+    vscode: true as const,
+  };
+  input.chat.fromTerminal = vscode;
+  expect(turnPrompt(input).prompt).toBe("Summarize all my requirements");
+  // What Relay adds to it, here the file open beside it, sets it apart again.
+  const viewing = {
+    ...input,
+    input: { ...input.input, viewing: "src/app.ts" },
+  };
+  expect(turnPrompt(viewing).prompt).toMatch(
+    /^My request: Summarize all my requirements\n/,
+  );
+  // Other threads keep the label.
+  input.chat.fromTerminal = { ...vscode, vscode: undefined };
+  expect(turnPrompt(input).prompt).toBe(
+    "My request: Summarize all my requirements",
+  );
 });

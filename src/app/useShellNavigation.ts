@@ -65,15 +65,7 @@ export function useShellNavigation(
   const [draftWorkspace, setDraftWorkspace] =
     useState<ChatWorkspace>("checkout");
   /** A page shown instead of a project: Pull requests, Usage or Schedules. */
-  const [surface, setSurface] = useState<Surface>(() => {
-    if (pinned) return "project";
-    const saved = readText("relay-surface");
-    return saved === "inbox" ||
-      saved === "usage" ||
-      saved === "schedules"
-      ? saved
-      : "project";
-  });
+  const [surface, setSurface] = useState<Surface>(() => savedSurface(pinned));
   const inbox = surface === "inbox";
   const setInbox = (on: boolean) => setSurface(on ? "inbox" : "project");
   const project = pinned
@@ -83,51 +75,24 @@ export function useShellNavigation(
       projects?.[0]);
   // Which of the project's unsent threads shows while no thread is open.
   const draftId = project ? currentNewThread(project.id) : "";
-  const [restoredProject, setRestoredProject] = useState<string>();
-  const qc = useQueryClient();
-  const chats = useQuery({
-    ...projectChatsQuery(project?.id ?? ""),
-    enabled: !!project,
-    // Every Scratchpad chat is its own project, so opening one switches
-    // projects; until its list loads, the sidebar's Scratchpad list already
-    // has it, and without it the thread reads as a new chat for a moment.
-    // An empty stand-in would read as loaded, and a thread window takes a
-    // loaded list without its thread as the thread being gone.
-    placeholderData: () => {
-      if (!project?.scratch) return undefined;
-      const own = qc
-        .getQueryData<ChatSummary[]>(SCRATCH_CHATS)
-        ?.filter((c) => c.projectId === project.id);
-      return own?.length ? own : undefined;
-    },
-  });
+  const chats = useProjectChats(project);
   const chat = chats.data?.find((c) => c.id === chatId);
   // A PR thread reviews its PR; any other thread shows the working tree.
   const scope = chat?.scope ?? draftScope;
   const pull = scope.kind === "pr" ? scope.ref : null;
   const panes = useWorkspacePanes(chatId ?? draftId, !!pull);
-  useEffect(() => {
-    if (pinned) panes.switchTo(pinned.chatId);
-    else if (project) {
-      writeText("relay-project-id", project.id);
-      const saved = openThread.load(project.id);
-      setChatId(saved || null);
-      setDraftScope(loadDraftScope(currentNewThread(project.id)));
-      panes.switchTo(saved || currentNewThread(project.id));
-      setRestoredProject(project.id);
-    }
-  }, [project?.id]);
-  useEffect(() => {
-    if (project && project.id === restoredProject)
-      saveDraftScope(draftId, draftScope);
-  }, [draftScope, draftId, restoredProject]);
-  useEffect(() => {
-    if (!pinned) writeText("relay-surface", surface);
-  }, [surface]);
-  useEffect(() => {
-    if (project && project.id === restoredProject)
-      openThread.save(project.id, chatId);
-  }, [project?.id, chatId, restoredProject]);
+  const restoredProject = useSavedNavigation({
+    pinned,
+    projectId: project?.id,
+    chatId,
+    draftId,
+    draftScope,
+    surface,
+    panes,
+    setChatId,
+    setDraftScope,
+  });
+
   /**
    * Opens `next`, or with `fresh` one of the project's unsent threads: a new
    * one on the repository, or with a draft's id that draft, in the scope it
@@ -159,6 +124,7 @@ export function useShellNavigation(
     view.clear();
     return true;
   }
+
   /** Opens a thread with the panes it had open when it was last on screen. */
   function openChat(id: string) {
     if (pinned) return elsewhere(pinned.projectId, id);
@@ -167,19 +133,31 @@ export function useShellNavigation(
     setChatId(id);
     panes.switchTo(id);
   }
+
   /** A thread keeps the scope it started with; another one takes a new thread. */
   function newThreadIn(next: ChatScope) {
     if (lock.blocked() || pinned) return;
     // A deep review already set up opens again rather than starting over.
     const review =
       next.kind === "review" && project ? reviewDraftIn(project.id) : undefined;
-    if (review && project) setCurrentNewThread(project.id, review);
-    // From a thread it starts afresh, not in a draft written for something else.
-    else if (chat && project)
-      setCurrentNewThread(project.id, freshNewThread(project.id));
+    if (review && project) {
+      setCurrentNewThread(project.id, review);
+      panes.switchTo(review);
+    } else if (chat && project) {
+      // From a thread it starts afresh, not in a draft written for something else.
+      const id = freshNewThread(project.id);
+      setCurrentNewThread(project.id, id);
+      panes.switchTo(id, true);
+    } else if (panes.layout.open.changes) {
+      panes.setOpen("changes", false);
+    }
     setChatId(null);
     setDraftScope(next);
   }
+
+  /** Returns the current draft's scope to the repository after it becomes a thread. */
+  const resetDraft = () => setDraftScope({ kind: "project" });
+
   return {
     /**
      * Whether it has come back to where it was last time. Until then a page
@@ -211,5 +189,88 @@ export function useShellNavigation(
     navigate,
     openChat,
     newThreadIn,
+    resetDraft,
   };
+}
+
+/** Restores each project's open thread and saves navigation choices as they change. */
+function useSavedNavigation({
+  pinned,
+  projectId,
+  chatId,
+  draftId,
+  draftScope,
+  surface,
+  panes,
+  setChatId,
+  setDraftScope,
+}: {
+  pinned?: ThreadWindow;
+  projectId?: string;
+  chatId: string | null;
+  draftId: string;
+  draftScope: ChatScope;
+  surface: Surface;
+  panes: ReturnType<typeof useWorkspacePanes>;
+  setChatId: (id: string | null) => void;
+  setDraftScope: (scope: ChatScope) => void;
+}) {
+  const [restoredProject, setRestoredProject] = useState<string>();
+
+  useEffect(() => {
+    if (pinned) panes.switchTo(pinned.chatId);
+    else if (projectId) {
+      writeText("relay-project-id", projectId);
+      const saved = openThread.load(projectId);
+      setChatId(saved || null);
+      setDraftScope(loadDraftScope(currentNewThread(projectId)));
+      panes.switchTo(saved || currentNewThread(projectId));
+      setRestoredProject(projectId);
+    }
+  }, [projectId]);
+
+  useEffect(() => {
+    if (projectId && projectId === restoredProject)
+      saveDraftScope(draftId, draftScope);
+  }, [draftScope, draftId, restoredProject]);
+
+  useEffect(() => {
+    if (!pinned) writeText("relay-surface", surface);
+  }, [surface]);
+
+  useEffect(() => {
+    if (projectId && projectId === restoredProject)
+      openThread.save(projectId, chatId);
+  }, [projectId, chatId, restoredProject]);
+
+  return restoredProject;
+}
+
+function savedSurface(pinned?: ThreadWindow): Surface {
+  if (pinned) return "project";
+  const saved = readText("relay-surface");
+  return saved === "inbox" || saved === "usage" || saved === "schedules"
+    ? saved
+    : "project";
+}
+
+/** The open project's threads, using Scratchpad's cached list while a Scratchpad project loads. */
+function useProjectChats(project: Project | undefined) {
+  const qc = useQueryClient();
+  return useQuery({
+    ...projectChatsQuery(project?.id ?? ""),
+    enabled: !!project,
+    // Every Scratchpad chat is its own project, so opening one switches
+    // projects; until its list loads, the sidebar's Scratchpad list already
+    // has it, and without it the thread reads as a new chat for a moment.
+    // An empty stand-in would read as loaded, and a thread window takes a
+    // loaded list without its thread as the thread being gone.
+    placeholderData: () => {
+      if (!project?.scratch) return undefined;
+      const own = qc
+        .getQueryData<ChatSummary[]>(SCRATCH_CHATS)
+        ?.filter((c) => c.projectId === project.id);
+      return own?.length ? own : undefined;
+    },
+  });
 }

@@ -25,6 +25,7 @@ import dev.relay.android.remote.Remote
 import dev.relay.android.remote.client.LinkState
 import dev.relay.android.remote.client.RemoteStatus
 import dev.relay.android.remote.credentials.ComputerSeen
+import dev.relay.android.remote.model.ComputerPower
 import dev.relay.android.ui.CircleButton
 import dev.relay.android.ui.ConfirmDialog
 import dev.relay.android.ui.Icon
@@ -50,13 +51,19 @@ internal class ComputerLines(
     private val version: String?,
     private val seen: Map<String, Long>,
     private val now: Long,
+    /** The active computer's battery, when [batteryShown]. */
+    private val battery: ComputerPower? = null,
 ) {
     fun lastReached(c: PairedComputer) = seen[c.id]?.let { "Last reached ${ago(it, now)}" } ?: "Not reached lately"
 
     fun status(c: PairedComputer): String {
         if (c.id != active) return lastReached(c)
         return when (status.state) {
-            LinkState.Online -> if (version != null) "Connected · Relay $version" else "Connected"
+            LinkState.Online -> listOfNotNull(
+                "Connected",
+                version?.let { "Relay $it" },
+                battery?.let { "On battery, ${it.label()}" },
+            ).joinToString(" · ")
             LinkState.Connecting -> "Connecting…"
             LinkState.Denied -> "Turned this phone away"
             LinkState.Offline -> "Can't reach it right now · ${lastReached(c)}"
@@ -93,19 +100,30 @@ fun ComputerName(
     var open by remember { mutableStateOf(false) }
     // Outlives the sheet, so a switch picked as it closes isn't cancelled with it.
     val scope = rememberCoroutineScope()
-    ComputerNameLine(computerName(remote), style, { open = true }, modifier, color)
+    val status by remote.status.collectAsState()
+    val power by remote.power.collectAsState()
+    ComputerNameLine(computerName(remote), style, { open = true }, modifier, color, batteryShown(status, power))
     if (open) ComputerSheet(remote, seen, scope, extraRows) { open = false }
 }
 
 @Composable
-internal fun ComputerNameLine(name: String, style: TextStyle, onClick: () -> Unit, modifier: Modifier = Modifier, color: Color = RelayTheme.colors.ink) {
+internal fun ComputerNameLine(
+    name: String,
+    style: TextStyle,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    color: Color = RelayTheme.colors.ink,
+    battery: ComputerPower? = null,
+) {
+    val spoken = battery?.let { ", on battery, ${it.label()}" }.orEmpty()
     Row(
-        modifier.semantics { contentDescription = "$name. Switch computer" }.pressable(onClick, scale = false),
+        modifier.semantics { contentDescription = "$name$spoken. Switch computer" }.pressable(onClick, scale = false),
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(name, Modifier.weight(1f, fill = false), style = style, color = color, maxLines = 1)
         Icon(TablerIcons.Outline.ChevronDown, null, tint = RelayTheme.colors.inkFaint, size = 16.dp)
+        if (battery != null) BatteryLevel(battery, style)
     }
 }
 
@@ -128,7 +146,8 @@ private fun ComputerSheet(
     val status by remote.status.collectAsState()
     val overview by remote.overview.collectAsState()
     val reached by seen.seen.collectAsState()
-    val lines = ComputerLines(computers, active, status, overview?.version, reached, rememberNow(30_000))
+    val power by remote.power.collectAsState()
+    val lines = ComputerLines(computers, active, status, overview?.version, reached, rememberNow(30_000), batteryShown(status, power))
     var forgetting by remember { mutableStateOf<PairedComputer?>(null) }
 
     val pairAnother = {

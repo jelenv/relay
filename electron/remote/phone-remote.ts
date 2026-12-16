@@ -28,6 +28,7 @@ import { PhonePush } from "./phone-push";
 import { lanAddresses } from "./lan";
 import { RemoteServer } from "./server";
 import { tailnetProbe, type TailnetProbe } from "./tailscale";
+import { BatteryWatch } from "../platform/battery";
 import { computerName } from "../platform/computer-name";
 import { listSites, Tunnel, TunnelPorts } from "../tunnel";
 import { errorMessage } from "../../shared/error-message";
@@ -93,6 +94,8 @@ export class PhoneRemote {
   /** Listening only for `relay pipe`, on a free loopback port. */
   private pipesOnly = false;
   private tunnelPorts: TunnelPorts;
+  /** Read once up front, so the first phone to sign in hears it. */
+  private battery = new BatteryWatch();
 
   private push = new PhonePush({
     on: () => !!this.devices.settings.enabled,
@@ -122,6 +125,7 @@ export class PhoneRemote {
     private lan: () => string[] = () => lanAddresses(networkInterfaces()),
   ) {
     this.devices = new RemoteDevices(store, seal, unseal);
+    this.battery.current();
     this.tunnelPorts = new TunnelPorts(() =>
       listSites(host, [this.server.port]),
     );
@@ -144,6 +148,7 @@ export class PhoneRemote {
       port,
       name,
       hosts: () => this.hosts,
+      power: () => this.battery.current(),
       handle: (method, args, deviceId) => this.handle(method, args, deviceId),
       tunnel: (deviceId, send) =>
         this.isComputer(deviceId)

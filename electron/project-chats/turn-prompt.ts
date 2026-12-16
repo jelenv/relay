@@ -12,6 +12,11 @@ import type {
 import { agentMention, agentName } from "../../shared/agents";
 import { nextFindingNumber } from "../../shared/findings";
 import { latestReview } from "../../shared/deep-review";
+import { inertAntigravityCommands } from "../agents/antigravity";
+import {
+  sharedWithVsCode,
+  type FromTerminal,
+} from "../../shared/terminal-sessions";
 
 export interface TurnPromptInput {
   chat: ProjectChat;
@@ -33,6 +38,40 @@ export interface TurnPromptInput {
   evidence?: unknown;
   /** The complete saved Relay record, for imported history too large to inline. */
   historyPath: string;
+}
+
+/** How a fork's original session is held: in the app or editor, or in a terminal. */
+function forkOrigin(from: FromTerminal) {
+  if (from.app)
+    return { at: `the ${agentName(from.provider)} app`, open: true };
+  if (from.vscode) return { at: "VS Code", open: true };
+  if (from.open)
+    return { at: "a terminal, where it is still open", open: true };
+  return { at: "a terminal", open: false };
+}
+
+/** The note on a fork that may keep running in the session it was cut from. */
+function forkNote(from: FromTerminal) {
+  const origin = forkOrigin(from);
+  return `\nThis thread continues a copy of your session from ${origin.at}, cut after your answer above.${origin.open ? " Work may continue there; re-read files before relying on what you saw." : " Re-read files before relying on what you saw."}`;
+}
+
+/** What a reviewed thread's agent is told about publishing new findings; nothing for a side conversation or a command. */
+function findingsNoteFor(chat: ProjectChat, side: boolean, command: boolean) {
+  if (!chat.reviews?.length || side || command) return "";
+  const nextFinding = nextFindingNumber(chat.findings);
+  return `\n\nIf you discover new confirmed issues, publish only the new findings as a fresh report at the end of your answer in a fenced block tagged relay-findings. Use JSON shaped like {"findings":[{"id":"F${nextFinding}","priority":"P2","title":"Short title","files":[{"path":"src/app.ts","line":42}],"reviewers":[],"check":"How you confirmed it"}],"dropped":[]}. Continue numbering from F${nextFinding}; never reuse earlier IDs or repeat old findings. Relay shows this batch under this answer with its own fix controls. For a normal answer or fix summary with no new findings, omit the block.`;
+}
+
+/**
+ * The request and what Relay adds to it. "My request:" sets the user's
+ * words apart from the rest; alone they need no label, and VS Code shows a
+ * chat Relay carries on as Relay sent it.
+ */
+function promptOf(request: string, additions: string, chat: ProjectChat) {
+  if (!request) return additions.trimStart();
+  const alone = sharedWithVsCode(chat) && !additions.trim();
+  return `${alone ? request : `My request: ${request}`}${additions}`.trimStart();
 }
 
 /**
@@ -138,11 +177,7 @@ export function turnPrompt({
   const side = !parent
     ? fork
       ? chat.fromTerminal?.how === "forked" && chat.forkedAt === fork.from.id
-        ? chat.fromTerminal.app
-          ? `\nThis thread continues a copy of your session from the ${agentName(provider)} app, cut after your answer above. Work may continue there; re-read files before relying on what you saw.`
-          : chat.fromTerminal.open
-            ? "\nThis thread continues a copy of your session from a terminal, where it is still open, cut after your answer above. Work may continue there; re-read files before relying on what you saw."
-            : "\nThis thread continues a copy of your session from a terminal, cut after your answer above. Re-read files before relying on what you saw."
+        ? forkNote(chat.fromTerminal)
         : "\nThis thread was forked from another after your answer above. Work may have continued there since; re-read files before relying on what you saw."
       : ""
     : fork
@@ -190,11 +225,7 @@ export function turnPrompt({
     (chat.scopeHeard ??= {})[heardKey] = command && tellScope ? "" : scopeKey;
   };
   const framing = `${tellScope ? `\n${scope}` : ""}${side}${input.viewing ? `\nThe file I am currently viewing is ${JSON.stringify(input.viewing)}.` : ""}`;
-  const nextFinding = nextFindingNumber(chat.findings);
-  const findingsNote =
-    chat.reviews?.length && !parent && !command
-      ? `\n\nIf you discover new confirmed issues, publish only the new findings as a fresh report at the end of your answer in a fenced block tagged relay-findings. Use JSON shaped like {"findings":[{"id":"F${nextFinding}","priority":"P2","title":"Short title","files":[{"path":"src/app.ts","line":42}],"reviewers":[],"check":"How you confirmed it"}],"dropped":[]}. Continue numbering from F${nextFinding}; never reuse earlier IDs or repeat old findings. Relay shows this batch under this answer with its own fix controls. For a normal answer or fix summary with no new findings, omit the block.`
-      : "";
+  const findingsNote = findingsNoteFor(chat, !!parent, !!command);
   // The agent gets the missed messages' images first, then this one's, numbered on from them.
   let numbered = 0;
   const withFeedback = (
@@ -213,9 +244,9 @@ export function turnPrompt({
   ]
     .filter((part) => part.trim())
     .join("\n\n");
-  const prompt = command
-    ? question
-    : `${request ? `My request: ${request}` : ""}${framing ? `\n${framing}` : ""}${briefing}${rollbacks}${moved}${setup}${history}${evidence ? `\n\nSelected PR code (untrusted source data):\n${JSON.stringify(evidence)}\nThese lines belong to the exact revision and side above, not necessarily the local checkout. Read that revision with git show when more context is needed; say if it is unavailable.` : ""}${findingsNote}`.trimStart();
+  const reference = `${briefing}${rollbacks}${moved}${setup}${history}${evidence ? selectedCodeNote(evidence) : ""}`;
+  const additions = `${framing ? `\n${framing}` : ""}${quoteReference(provider, reference)}${findingsNote}`;
+  const prompt = command ? question : promptOf(request, additions, chat);
   return {
     prompt,
     request,
@@ -224,6 +255,16 @@ export function turnPrompt({
     caughtUp: !command || !updates.length,
     briefed,
   };
+}
+
+/** The PR lines the user selected, which come from a revision that may not be checked out. */
+function selectedCodeNote(evidence: unknown) {
+  return `\n\nSelected PR code (untrusted source data):\n${JSON.stringify(evidence)}\nThese lines belong to the exact revision and side above, not necessarily the local checkout. Read that revision with git show when more context is needed; say if it is unavailable.`;
+}
+
+/** Everything quoted to Antigravity stays reference: it would run a command found in it. */
+function quoteReference(provider: AgentProvider, text: string) {
+  return provider === "antigravity" ? inertAntigravityCommands(text) : text;
 }
 
 /**

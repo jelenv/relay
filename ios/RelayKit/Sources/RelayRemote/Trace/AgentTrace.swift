@@ -3,8 +3,13 @@ import Foundation
 // shared/agent-trace.ts: how an agent turn reads while it runs and once it ends.
 
 /// A turn's events in order; saves from before traces kept only the calls.
+/// Async questions render as their own card and Q&A row, so older transcripts'
+/// plain-text duplicate commentary (sharing the question group's id) stays out.
 func traceOf(_ message: ChatMessage) -> [AgentTrace] {
-    message.trace ?? (message.activity ?? []).map { AgentTrace(kind: "activity", id: $0.id, text: nil, activity: $0) }
+    let entries = message.trace ?? (message.activity ?? []).map { AgentTrace(kind: "activity", id: $0.id, text: nil, activity: $0) }
+    guard let questions = message.questions, !questions.isEmpty else { return entries }
+    let questionIds = Set(questions.map(\.id))
+    return entries.filter { !($0.kind == "commentary" && questionIds.contains($0.id)) }
 }
 
 public enum TracePart: Identifiable, Sendable, Equatable {

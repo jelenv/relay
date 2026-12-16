@@ -11,6 +11,7 @@ import type {
   AgentAccount,
 } from "../../../../shared/agent-accounts";
 import {
+  antigravityPoolForWindow,
   presentWindow,
   SESSION_MS,
   WEEK_MS,
@@ -30,13 +31,46 @@ const LOW_PERCENT = 20;
 export type RoomTank = { window: UsageWindow; meter: UsageMeter };
 
 export type RoomAccount = {
+  /** Unique across split model pools of the same account. */
+  key: string;
   provider: AccountProvider & UsageProvider;
   id: string;
   name: string;
+  /** Independent pool name when an account's limits are split into columns. */
+  pool?: string;
   /** Shortest limit first. */
   tanks: RoomTank[];
   resets: SavedResets | null;
 };
+
+/**
+ * Splits Antigravity windows into independent model pools by bucket id prefix
+ * (`gemini-`, `3p-`) when two or more pools are reported.
+ */
+function splitPools(windows: readonly UsageWindow[]) {
+  const byPool = new Map<string, UsageWindow[]>();
+  for (const window of windows) {
+    const pool = antigravityPoolForWindow(window.id)?.name;
+    if (!pool) return null;
+    const list = byPool.get(pool);
+    if (list) list.push(window);
+    else byPool.set(pool, [window]);
+  }
+  return byPool.size >= 2 ? [...byPool.entries()] : null;
+}
+
+function toTanks(
+  windows: readonly UsageWindow[],
+  now: number,
+  activeHours: ProviderUsage["activeHours"],
+): RoomTank[] {
+  return [...windows]
+    .sort((x, y) => x.periodMs - y.periodMs)
+    .map((window) => ({
+      window,
+      meter: presentWindow(window, now, activeHours),
+    }));
+}
 
 /** Signed-in accounts that report limits, in Settings' order. */
 export function roomAccounts(
@@ -55,17 +89,26 @@ export function roomAccounts(
     // One account per agent goes by the agent's name; "Default" says nothing.
     const several =
       signedIn.filter((b) => b.provider === a.provider).length > 1;
+    const pools =
+      a.provider === "antigravity" ? splitPools(usage.windows) : null;
+    if (pools) {
+      return pools.map(([pool, windows]) => ({
+        key: `${a.provider}:${a.id}:${pool}`,
+        provider: a.provider,
+        id: a.id,
+        name: several ? `${a.label} · ${pool}` : pool,
+        pool,
+        tanks: toTanks(windows, now, usage.activeHours),
+        resets: null,
+      }));
+    }
     return [
       {
+        key: `${a.provider}:${a.id}`,
         provider: a.provider,
         id: a.id,
         name: several ? a.label : agentName(a.provider),
-        tanks: [...usage.windows]
-          .sort((x, y) => x.periodMs - y.periodMs)
-          .map((window) => ({
-            window,
-            meter: presentWindow(window, now, usage.activeHours),
-          })),
+        tanks: toTanks(usage.windows, now, usage.activeHours),
         resets: usage.resets ?? null,
       },
     ];
@@ -121,12 +164,20 @@ export function when(at: number, now: number) {
   return dayLabel(at);
 }
 
+/** The label for one tank, omitting a pool prefix the column already names. */
+export function tankTitle(t: RoomTank, pool?: string) {
+  const redundantPool = !!pool && t.window.label?.startsWith(`${pool} · `);
+  return redundantPool
+    ? windowTitle(t.window.periodMs)
+    : (t.window.label ?? windowTitle(t.window.periodMs));
+}
+
 /** The hover readout for one column. */
-export function tankWords(t: RoomTank, now: number) {
+export function tankWords(t: RoomTank, now: number, pool?: string) {
   const { leftPercent, limitLabel } = t.meter;
   const at = t.window.resetsAt;
   return {
-    title: t.window.label ?? windowTitle(t.window.periodMs),
+    title: tankTitle(t, pool),
     left: `${leftPercent}% left`,
     end:
       at == null

@@ -53,6 +53,7 @@ export class AgentRequests {
         params,
         this.signal,
         this.asking,
+        this.profile.ownWordsSuffix,
       );
     throw new AcpRequestError(
       -32601,

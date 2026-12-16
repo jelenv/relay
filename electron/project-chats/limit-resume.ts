@@ -80,7 +80,9 @@ export class LimitResumes {
         : undefined;
     const at =
       saidResetsAt ??
-      (await usageResetsAt(provider, account).catch(() => undefined));
+      (await usageResetsAt(provider, account, message.model?.name).catch(
+        () => undefined,
+      ));
     // A reset already past is stale: resuming on it would hit the limit again.
     if (!at || at <= Date.now() || at > Date.now() + LONGEST) return;
     await this.core.control(chatId, async () => {

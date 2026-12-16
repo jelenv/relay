@@ -90,10 +90,16 @@ export function legacyTabs(thread: string): ("files" | "history")[] {
   );
 }
 
+/** Unsent drafts never keep Review open: opening it turns the draft into a PR thread. */
+const isDraftThread = (thread: string) => thread.startsWith("new:");
+
 function recall(thread: string): OpenPanes | undefined {
   const saved = openByThread.get(thread);
   if (!saved?.length) return;
-  const ids = panesIn(saved);
+  const ids = panesIn(saved).filter(
+    (id) => !(id === "changes" && isDraftThread(thread)),
+  );
+  if (!ids.length) return;
   return Object.fromEntries(
     PANE_IDS.map((id) => [id, ids.includes(id)]),
   ) as OpenPanes;
@@ -104,7 +110,9 @@ function remember(thread: string, open: OpenPanes) {
   openByThread.delete(thread);
   openByThread.set(
     thread,
-    PANE_IDS.filter((id) => open[id]),
+    PANE_IDS.filter(
+      (id) => open[id] && !(id === "changes" && isDraftThread(thread)),
+    ),
   );
   for (const oldest of openByThread.keys()) {
     if (openByThread.size <= REMEMBERED_THREADS) break;

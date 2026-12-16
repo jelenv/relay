@@ -434,7 +434,7 @@ private fun ThreadBody(id: String, rootId: String?, remote: Remote, locked: Bool
                 // Over the thread rather than in the header, so the title keeps the room (as on iOS).
                 overDock = {
                     val usage = composer.usage
-                    ThreadFloating(scroll, usage?.let { { UsageRings(it.provider, it.usage, onClick = composer::openUsage) } })
+                    ThreadFloating(scroll, usage?.let { { UsageRings(it.provider, it.usage, it.model, onClick = composer::openUsage) } })
                 },
             ) {
                 if (earlier != null) item("earlier") {

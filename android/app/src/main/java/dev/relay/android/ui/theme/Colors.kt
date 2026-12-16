@@ -63,7 +63,7 @@ data class RelayColors(
 
 private val waitingColor = Color(0xFFD99A2B)
 
-/** "Relay paper", light: the Claude app's greys around Relay's coral. */
+/** "Relay paper", light: the Claude app's greys around Relay's lavender, as the desktop's default theme. */
 val RelayPaperLight = RelayColors(
     isDark = false,
     chrome = Color(0xFFECECEC),
@@ -80,7 +80,7 @@ val RelayPaperLight = RelayColors(
     onBubble = Color(0xFF1A1A1A),
     send = Color(0xFF171717),
     onSend = Color(0xFFFAFAFA),
-    accent = Color(0xFFC86858),
+    accent = Color(0xFF6565A9),
     onAccent = Color(0xFFFFFFFF),
     line = Color(0xFFE2E2E2),
     code = Color(0xFFF4F4F4),
@@ -113,8 +113,8 @@ val RelayPaperDark = RelayColors(
     onBubble = Color(0xFFF2F2F2),
     send = Color(0xFFFAFAFA),
     onSend = Color(0xFF171717),
-    accent = Color(0xFFE08A78),
-    onAccent = Color(0xFF1A0F0C),
+    accent = Color(0xFFAAA8E5),
+    onAccent = Color(0xFF1B1B22),
     line = Color(0x1AFFFFFF),
     code = Color(0xFF161616),
     success = Color(0xFF05DF72),

@@ -135,6 +135,7 @@ export class TurnCompactions {
   ) {
     if (this.core.active.has(id))
       throw new Error("Wait for the current answer before compacting.");
+    if (!parentId) await this.core.catchUpVsCode?.(id).catch(() => {});
     const chat = await this.core.storage.load(id);
     assertHere(chat);
     const root = await this.worktrees.root(chat);

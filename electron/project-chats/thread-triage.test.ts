@@ -619,6 +619,7 @@ function deleting(threads: ProjectChat[], { rides = false } = {}) {
     active: { has: () => false, rides: () => rides, hasSide: () => false },
     sessions: {
       pending: () => [],
+      letGo: vi.fn(async () => {}),
       close: vi.fn(),
       forgetSubagents: vi.fn(async () => {}),
     },

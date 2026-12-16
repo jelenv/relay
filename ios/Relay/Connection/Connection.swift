@@ -13,6 +13,8 @@ final class Connection {
     private(set) var computers: [RemoteCredentials] = []
     private(set) var active: String?
     private(set) var status = RemoteStatus(.offline)
+    /// The active computer's battery as of its last tick; nil without one.
+    private(set) var power: ComputerPower?
     /// The last attempt to reach the computer failed. Each retry passes through Connecting, so
     /// what shows the link holds on to this until one gets through, rather than flipping each time.
     private(set) var failing = false
@@ -196,6 +198,7 @@ final class Connection {
         history = [:]
         readAhead = nil
         present = nil
+        power = nil
         catalogs = [:]
         commandLists = [:]
         readings = UsageReadings()
@@ -256,6 +259,8 @@ final class Connection {
             store.save(computers, active: active)
         case .event(let event):
             heard(event)
+        case .power(let p):
+            if power != p { power = p }
         }
     }
 

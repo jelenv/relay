@@ -19,6 +19,7 @@ import {
 } from "../../tests/fixtures/terminal-sessions";
 import { continuesAsCopy } from "../../shared/terminal-sessions";
 import { claudeSummary } from "./claude";
+import { codexTurns } from "./codex";
 import { ClaudeAppTitles } from "./claude-app";
 import { TerminalSessions, type SessionHome } from "./index";
 import { writeStoredCodexSession } from "../../tests/fixtures/codex-store";
@@ -26,6 +27,11 @@ import { writeStoredCodexSession } from "../../tests/fixtures/codex-store";
 vi.mock("./claude", async (actual) => {
   const real = await actual<typeof import("./claude")>();
   return { ...real, claudeSummary: vi.fn(real.claudeSummary) };
+});
+
+vi.mock("./codex", async (actual) => {
+  const real = await actual<typeof import("./codex")>();
+  return { ...real, codexTurns: vi.fn(real.codexTurns) };
 });
 
 let dir: string, repo: string, claude: string, codex: string;
@@ -37,6 +43,7 @@ beforeEach(async () => {
   codex = join(dir, "codex");
   await mkdir(repo);
   vi.mocked(claudeSummary).mockClear();
+  vi.mocked(codexTurns).mockClear();
 });
 
 afterEach(() => rm(dir, { recursive: true, force: true }));
@@ -127,6 +134,69 @@ it("lists the folder's terminal sessions only, newest first", async () => {
     account: "default",
     live: false,
   });
+});
+
+it("lists VS Code extension sessions from both agents, to continue as copies", async () => {
+  await writeClaudeSession(claude, repo, "c-vscode-001", claudeTurns(turns), {
+    entrypoint: "claude-vscode",
+    aiTitle: "Cache guard fix",
+    ago: 3 * HOUR,
+  });
+  await writeCodexSession(codex, repo, "x-vscode-001", turns, {
+    source: "vscode",
+    originator: "codex_vscode",
+    ago: 2 * HOUR,
+  });
+  // The same chat's SQLite row and rollout are one session, not two.
+  await writeStoredCodexSession(codex, repo, "x-vscode-001", turns, {
+    originator: "codex_vscode",
+    ago: 2 * HOUR,
+  });
+  await writeStoredCodexSession(codex, repo, "x-vscode-002", turns, {
+    originator: "codex_vscode",
+    ago: HOUR,
+  });
+  // Relay's own runs of both agents stay out.
+  await writeClaudeSession(claude, repo, "c-relay-0002", claudeTurns(turns), {
+    entrypoint: "sdk-ts",
+  });
+  await writeCodexSession(codex, repo, "x-relay-0002", turns, {
+    source: "vscode",
+    originator: "relay",
+  });
+
+  const sessions = new TerminalSessions(homes());
+  const rows = await sessions.list(repo);
+  expect(
+    rows.map((r) => [r.provider, r.id, r.vscode ?? false, r.app ?? false]),
+  ).toEqual([
+    ["codex", "x-vscode-002", true, false],
+    ["codex", "x-vscode-001", true, false],
+    ["claude", "c-vscode-001", true, false],
+  ]);
+  expect(rows.every((row) => continuesAsCopy(row))).toBe(true);
+  expect(rows.find((row) => row.id === "x-vscode-001")).toMatchObject({
+    storage: "sqlite",
+    vscode: true,
+  });
+  expect(
+    await sessions.find(repo, { provider: "claude", session: "c-vscode-001" }),
+  ).toMatchObject({ vscode: true });
+
+  // The importer finds a folder from its VS Code sessions alone.
+  const only = join(dir, "vscode-only");
+  await mkdir(only);
+  await writeClaudeSession(claude, only, "c-vscode-003", claudeTurns(turns), {
+    entrypoint: "claude-vscode",
+  });
+  await writeCodexSession(codex, only, "x-vscode-003", turns, {
+    source: "vscode",
+    originator: "codex_vscode",
+  });
+  for (const provider of ["claude", "codex"] as const)
+    expect(
+      (await sessions.projectFolders(provider)).map((folder) => folder.path),
+    ).toContain(only);
 });
 
 it("skips Claude summaries, live lookups and app titles when listing Codex", async () => {
@@ -427,4 +497,45 @@ it("finds Claude sessions of a folder whose name is decomposed on disk", async (
       session: "c-terminal-1",
     }),
   ).toMatchObject({ id: "c-terminal-1" });
+});
+
+it("skips re-parsing a Codex rollout in codexThreadTurns until the file changes", async () => {
+  await writeCodexSession(codex, repo, "x-cached-01", turns, {
+    originator: "codex_vscode",
+  });
+  const sessions = new TerminalSessions(homes());
+  expect(
+    (await sessions.codexThreadTurns("x-cached-01")).map((t) => t.id),
+  ).toEqual(["turn-0"]);
+  expect(
+    (await sessions.codexThreadTurns("x-cached-01")).map((t) => t.id),
+  ).toEqual(["turn-0"]);
+  expect(codexTurns).toHaveBeenCalledTimes(1);
+
+  await writeCodexSession(
+    codex,
+    repo,
+    "x-cached-01",
+    [...turns, { prompt: "Second", answer: "Second answer" }],
+    { originator: "codex_vscode" },
+  );
+  expect(
+    (await sessions.codexThreadTurns("x-cached-01")).map((t) => t.id),
+  ).toEqual(["turn-0", "turn-1"]);
+  expect(codexTurns).toHaveBeenCalledTimes(2);
+});
+
+it("finds sessions whose cwd goes through a symlink to the project folder", async () => {
+  const alias = join(dir, "repo-link");
+  await symlink(repo, alias);
+  await writeCodexSession(codex, alias, "x-symlink-01", turns, {
+    originator: "codex_vscode",
+  });
+  const sessions = new TerminalSessions(homes());
+  expect((await sessions.list(repo)).map((r) => r.id)).toEqual([
+    "x-symlink-01",
+  ]);
+  expect(
+    await sessions.find(repo, { provider: "codex", session: "x-symlink-01" }),
+  ).toMatchObject({ id: "x-symlink-01", vscode: true });
 });

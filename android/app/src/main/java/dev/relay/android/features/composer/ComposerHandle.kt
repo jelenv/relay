@@ -88,4 +88,5 @@ internal fun composerLine(settings: ResumeSettings, model: String, context: Cont
 }
 
 /** The agent the composer sends to and its plan's limits, as last fetched. */
-data class ComposerUsage(val provider: String, val usage: ProviderUsage?)
+/** [model] is the picked model's id and name, null on the agent's Default. */
+data class ComposerUsage(val provider: String, val usage: ProviderUsage?, val model: String?)

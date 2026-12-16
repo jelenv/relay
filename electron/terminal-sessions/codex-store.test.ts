@@ -55,6 +55,19 @@ it("lists older desktop chats by their app names, excluding missing, archived, o
   await writeStoredCodexSession(home, "/repo", "tui-chat-01", turns, {
     originator: "codex-tui",
   });
+  await writeStoredCodexSession(home, "/repo", "vscode-chat-01", turns, {
+    originator: "codex_vscode",
+  });
+  // The VS Code extension's MCP and subagent helpers share its originator,
+  // but not a chat's source.
+  await writeStoredCodexSession(home, "/repo", "vscode-mcp-01", turns, {
+    originator: "codex_vscode",
+    source: "mcp",
+  });
+  await writeStoredCodexSession(home, "/repo", "vscode-subagent-01", turns, {
+    originator: "codex_vscode",
+    source: JSON.stringify({ subagent: { other: "guardian" } }),
+  });
   await writeStoredCodexSession(home, "/repo", "relay-chat-01", turns, {
     originator: "relay",
   });
@@ -62,9 +75,13 @@ it("lists older desktop chats by their app names, excluding missing, archived, o
   await writeStoredCodexSession(home, "/repo", "archived-01", turns, {
     archived: true,
   });
+  await writeStoredCodexSession(home, "/repo", "vscode-archived-01", turns, {
+    originator: "codex_vscode",
+    archived: true,
+  });
   await writeStoredCodexSession(home, "/repo", "missing-01", []);
   await writeStoredCodexSession(home, "/repo", "subagent-01", turns, {
-    source: '{"subagent":"review"}',
+    source: JSON.stringify({ subagent: { other: "review" } }),
   });
   const before = await readFile(statePath);
   const rows = await storedCodexSessions(home, roots, 30);
@@ -72,6 +89,7 @@ it("lists older desktop chats by their app names, excluding missing, archived, o
     "desktop-01",
     "old-app-01",
     "tui-chat-01",
+    "vscode-chat-01",
   ]);
   expect(rows.find((r) => r.id === "desktop-01")).toMatchObject({
     title: "Inspect release script",
@@ -80,6 +98,13 @@ it("lists older desktop chats by their app names, excluding missing, archived, o
   });
   expect(rows.find((r) => r.id === "old-app-01")?.app).toBe(true);
   expect(rows.find((r) => r.id === "tui-chat-01")?.app).toBeUndefined();
+  expect(rows.find((r) => r.id === "vscode-chat-01")).toMatchObject({
+    vscode: true,
+  });
+  expect(rows.find((r) => r.id === "vscode-chat-01")?.app).toBeUndefined();
+  expect(rows.find((r) => r.id === "vscode-mcp-01")).toBeUndefined();
+  expect(rows.find((r) => r.id === "vscode-subagent-01")).toBeUndefined();
+  expect(rows.find((r) => r.id === "vscode-archived-01")).toBeUndefined();
   expect(await readFile(statePath)).toEqual(before);
   expect(await storedCodexSessions(home, roots, 30, "other-chat-01")).toEqual(
     [],

@@ -9,6 +9,8 @@ struct ServerFrame {
     var name: String?
     var bridge: Int?
     var hosts: [String]?
+    /// On "paired", "ready" and "tick"; none from a computer without a battery, or an older one.
+    var power: ComputerPower?
     var reason: String?
     var id: Int?
     var ok: Bool?
@@ -26,6 +28,7 @@ struct ServerFrame {
         name = json["name"]?.string
         bridge = json["bridge"]?.int
         hosts = json["hosts"]?.array?.compactMap(\.string)
+        power = json["power"]?.object.flatMap(ComputerPower.init)
         reason = json["reason"]?.string
         id = json["id"]?.int
         ok = json["ok"]?.bool

@@ -48,6 +48,12 @@ export function codexFailure(
   return new Error(message ?? fallback);
 }
 
+/** Codex refused to open a thread another program is writing to. */
+const heldElsewhere = (error: CodexRequestError) =>
+  error.code === -32600 &&
+  error.method === "thread/resume" &&
+  /already has an active writer/.test(error.errorMessage);
+
 /**
  * A request Codex answered with a JSON-RPC error. Its schema leaves `data` open,
  * so a rejected login is read from `codexErrorInfo` when it's there and from the
@@ -64,6 +70,10 @@ export function codexRequestFailure(error: unknown) {
     )
   )
     return new AgentError("codex", "missingHistory", error.errorMessage);
+  if (heldElsewhere(error))
+    return new Error(
+      "VS Code or the Codex app has this thread open, and Codex lets one program write to it at a time. In VS Code, run Developer: Reload Window (switching its Codex panel to another chat may not let go of it); in the Codex app, open another chat. Then send again.",
+    );
   const data = turnErrorSchema.safeParse(error.data);
   if (
     (data.success && data.data.codexErrorInfo === "unauthorized") ||

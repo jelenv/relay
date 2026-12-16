@@ -254,6 +254,29 @@ export class ProviderSessions {
       if (now - this.used.get(key)! >= IDLE_KEEP_MIN) this.end(key);
   }
 
+  /**
+   * Ends the main conversation's agent process (or all of them), for another
+   * program to carry on its session; the next turn here resumes it.
+   */
+  async letGo(chatId: string, provider?: AgentProvider) {
+    const key = this.key(chatId);
+    await this.keepSubagents(chatId);
+    if (provider) {
+      await agentRuntime(provider)
+        .closeSession(key)
+        .catch(() => {});
+    } else {
+      this.keys.delete(key);
+      this.used.delete(key);
+      await Promise.all(
+        everyAgentRuntime().map((runtime) =>
+          runtime.closeSession(key).catch(() => {}),
+        ),
+      );
+    }
+    this.changed(chatId);
+  }
+
   private end(key: string) {
     void this.keepSubagents(parseSessionKey(key).chatId);
     this.keys.delete(key);

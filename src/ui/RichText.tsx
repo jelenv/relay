@@ -31,13 +31,14 @@ import {
   type ProjectFileLink,
 } from "../../shared/project-file-links";
 import { looksLikeColor } from "../lib/color-value";
-import { parentSuffixes } from "../lib/file-icons";
 import { normalizeFileCitations } from "../lib/file-citations";
+import { cleanHtml } from "../lib/clean-copy";
 import {
   fenceClosed,
   markdownBlocks,
   mathClosed,
 } from "../lib/markdown-blocks";
+import { quoteMarkdown } from "../lib/quote-markdown";
 import { bracketSpacedImagePaths } from "../../shared/answer-images";
 import { normalizeMath } from "../../shared/math-delimiters";
 import { inlineCommand } from "../lib/shell-command";
@@ -47,7 +48,7 @@ import { ColorCode } from "./ColorCode";
 import {
   FileLinkChip,
   FileLinkSuffixes,
-  linkedProjectFiles,
+  useLinkSuffixes,
 } from "./FileLinkChip";
 import { MarkdownTable } from "./MarkdownTable";
 import { WebLink } from "./WebLink";
@@ -76,6 +77,9 @@ function markdownCodeLanguage(node: unknown): string | undefined {
 
 /** What the block being rendered was parsed from, for its fences to check. */
 const MarkdownSource = createContext("");
+
+/** The text as it was written, before Relay rewrote its math and citations. */
+const AuthoredText = createContext("");
 
 /** The markdown `node` was parsed from, cut out of the block's source. */
 function nodeSource(source: string, node?: { position?: Position }) {
@@ -208,10 +212,30 @@ function MarkdownFence({ node }: { node?: { position?: Position } }) {
   );
 }
 
-// Quotes carry a copy button so the quoted text can be lifted without the reply around it.
-function MarkdownQuote({ children }: { children?: ReactNode }) {
+// Quotes carry a copy button so the quoted text can be lifted without the reply
+// around it: as Markdown for a plain-text paste, as HTML for a rich editor.
+function MarkdownQuote({
+  node,
+  children,
+}: {
+  node?: { position?: Position };
+  children?: ReactNode;
+}) {
+  const source = useContext(MarkdownSource);
+  const authored = useContext(AuthoredText);
   const contentRef = useRef<HTMLDivElement>(null);
   const [copied, copy] = useCopy();
+  const copyQuote = () => {
+    const content = contentRef.current;
+    if (!content) return;
+    const text =
+      quoteMarkdown(source, node?.position, authored) ??
+      content.innerText.trim();
+    if (!text) return;
+    const range = document.createRange();
+    range.selectNodeContents(content);
+    copy(text, cleanHtml(range));
+  };
   return (
     <blockquote className="markdown-quote">
       <div ref={contentRef}>{children}</div>
@@ -220,10 +244,7 @@ function MarkdownQuote({ children }: { children?: ReactNode }) {
         className="markdown-quote-copy"
         title={copied ? "Copied" : "Copy quote"}
         aria-label={copied ? "Copied" : "Copy quote"}
-        onClick={() => {
-          const text = contentRef.current?.innerText.trim();
-          if (text) copy(text);
-        }}
+        onClick={copyQuote}
       >
         {copied ? <Check size={13} /> : <Copy size={13} />}
       </button>
@@ -343,7 +364,7 @@ export const RichText = memo(function RichText({
       ol: (props) => <MarkdownList {...props} ordered />,
       ul: (props) => <MarkdownList {...props} ordered={false} />,
       li: MarkdownItem,
-      blockquote: ({ children }) => <MarkdownQuote>{children}</MarkdownQuote>,
+      blockquote: MarkdownQuote,
       th: ({ children, style }) => (
         <th style={style}>
           {children}
@@ -434,37 +455,27 @@ export const RichText = memo(function RichText({
     return cited;
   }, [text, typed, html]);
   const linkedText = typed || html ? text : blocks.join("\n");
-  // Streaming changes the text every token; keep the map (and the chips
-  // reading it) unchanged until a clash actually appears.
-  const lastSuffixes = useRef<ReadonlyMap<string, string>>(new Map());
-  const suffixes = useMemo(() => {
-    const next =
-      projectRoot && linksFiles
-        ? parentSuffixes(linkedProjectFiles(linkedText, projectRoot))
-        : new Map<string, string>();
-    const last = lastSuffixes.current;
-    if (
-      next.size !== last.size ||
-      [...next].some(([path, suffix]) => last.get(path) !== suffix)
-    )
-      lastSuffixes.current = next;
-    return lastSuffixes.current;
-  }, [linkedText, projectRoot, linksFiles]);
+  const suffixes = useLinkSuffixes(
+    linkedText,
+    linksFiles ? projectRoot : undefined,
+  );
   return (
     <FileLinkSuffixes.Provider value={suffixes}>
-      <div className={typed ? "markdown typed" : "markdown"}>
-        {blocks.map((block, index) => (
-          <Fragment key={index}>
-            {index > 0 && "\n"}
-            <MarkdownBlock
-              text={block}
-              components={components}
-              html={html}
-              typed={typed}
-            />
-          </Fragment>
-        ))}
-      </div>
+      <AuthoredText.Provider value={text}>
+        <div className={typed ? "markdown typed" : "markdown"}>
+          {blocks.map((block, index) => (
+            <Fragment key={index}>
+              {index > 0 && "\n"}
+              <MarkdownBlock
+                text={block}
+                components={components}
+                html={html}
+                typed={typed}
+              />
+            </Fragment>
+          ))}
+        </div>
+      </AuthoredText.Provider>
     </FileLinkSuffixes.Provider>
   );
 });

@@ -23,10 +23,14 @@ import {
   updateAntigravity,
 } from "../antigravity";
 import { signInAcp, signOutAcp } from "./sign-in";
+import { clearProviderUsage } from "../provider-usage";
 import { AcpRegistry, acpRegistry, registryProfile } from "./registry";
 
 export type { AcpProvider } from "./profiles";
-export { configureAntigravity } from "../antigravity";
+export {
+  configureAntigravity,
+  sweepAntigravityUsageTokens,
+} from "../antigravity";
 export { AcpRegistry, acpRegistry, configureAcpRegistry } from "./registry";
 export { workspaceMoveStop } from "./sessions";
 
@@ -96,10 +100,12 @@ function profileRuntime(profile: AcpProfile): AgentRuntime {
     ...(profile.authMethod && {
       signIn: async () => {
         await signInAcp(await selected());
+        clearProviderUsage(profile.provider);
         forget();
       },
       signOut: async () => {
         await signOutAcp(await selected());
+        clearProviderUsage(profile.provider);
         forget();
       },
     }),
@@ -122,6 +128,7 @@ export const antigravityIo: SdkIo = {
   newest: newestAntigravity,
   install: async (version) => {
     await updateAntigravity(version);
+    clearProviderUsage("antigravity");
   },
   account: async () => {
     const who = await runAccount("antigravity");

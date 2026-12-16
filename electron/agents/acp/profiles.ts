@@ -11,6 +11,7 @@ import {
   antigravityHome,
   antigravityCommand,
   antigravityFailure,
+  antigravityRefusal,
   antigravityOffer,
 } from "../antigravity";
 import { discoverAntigravitySkills } from "../antigravity";
@@ -107,7 +108,11 @@ export interface AcpProfile {
   /** What to tell someone it can't find. */
   install: string;
   /** An answer that is really the agent reporting a failure. */
-  failure?(answer: string, hadCalls: boolean): string | undefined;
+  failure?(answer: string, hadCalls: boolean): Error | string | undefined;
+  /** The suffix of the text field beside a form's choice that takes the user's own words; `_custom` by default. */
+  ownWordsSuffix?: string;
+  /** How a `stopReason: "refusal"` fails the turn, when the answer shows a known cause. */
+  refusal?(answer: string): Error | undefined;
 }
 
 /**
@@ -179,6 +184,8 @@ const antigravity: AcpProfile = {
   skills: (cwd) => discoverAntigravitySkills(cwd),
   offer: antigravityOffer,
   failure: antigravityFailure,
+  refusal: antigravityRefusal,
+  ownWordsSuffix: "_other",
   install:
     "Set Antigravity up in Settings → Agents: Relay downloads it from Google.",
 };

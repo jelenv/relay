@@ -7,11 +7,18 @@ import type { CommandOption } from "../../../shared/commands";
 import type { Project } from "../../../shared/projects";
 import type { TerminalSession } from "../../../shared/terminal-sessions";
 import { api } from "../../lib/api";
+import { setVsCodeCodexChats } from "./chat-way";
 import { useResumeCommand } from "./useResumeCommand";
 
-vi.mock("../../lib/api", () => ({ api: { terminalSessions: vi.fn() } }));
+vi.mock("../../lib/api", () => ({
+  api: {
+    terminalSessions: vi.fn(),
+    continueTerminalSession: vi.fn(),
+  },
+}));
 
 const listed = vi.mocked(api.terminalSessions);
+const continued = vi.mocked(api.continueTerminalSession);
 
 const here: Project = {
   id: "p1",
@@ -71,9 +78,13 @@ beforeEach(() => {
   root = createRoot(container);
   shown = [];
   listed.mockReset();
+  continued.mockReset();
 });
 
-afterEach(() => act(() => root.unmount()));
+afterEach(() => {
+  act(() => root.unmount());
+  act(() => setVsCodeCodexChats("original"));
+});
 
 it("says the lookup failed instead of looking forever, and asks once", async () => {
   listed.mockRejectedValue(new Error("Couldn't read the sessions folder"));
@@ -100,4 +111,69 @@ it("lists a project's sessions on its own computer, which a worktree here can't 
   expect(resume.command("resume", "codex:0199aaaa-bbbb")).toBe(
     "A session on remote-computer goes on in its checkout: pick Current checkout first.",
   );
+});
+
+it("defaults to original for VS Code Codex and Claude sessions and respects copy when set", async () => {
+  listed.mockResolvedValue([
+    {
+      provider: "codex",
+      id: "vscode-codex-01",
+      title: "VS Code Codex",
+      updated: Date.now(),
+      turns: 1,
+      vscode: true,
+    } as TerminalSession,
+    {
+      provider: "codex",
+      id: "terminal-codex-01",
+      title: "Terminal Codex",
+      updated: Date.now(),
+      turns: 1,
+    } as TerminalSession,
+    {
+      provider: "claude",
+      id: "vscode-claude-01",
+      title: "VS Code Claude",
+      updated: Date.now(),
+      turns: 1,
+      vscode: true,
+    } as TerminalSession,
+  ]);
+  continued.mockResolvedValue({
+    chat: { id: "c1" } as never,
+    created: false,
+  });
+  await open(here);
+
+  resume.command("resume", "codex:vscode-codex-01");
+  resume.command("resume", "codex:terminal-codex-01");
+  resume.command("resume", "claude:vscode-claude-01");
+  await act(() => new Promise((r) => setTimeout(r)));
+
+  expect(continued.mock.calls.map((c) => c[1])).toEqual([
+    { provider: "codex", session: "vscode-codex-01", original: true },
+    { provider: "codex", session: "terminal-codex-01" },
+    { provider: "claude", session: "vscode-claude-01", original: true },
+  ]);
+
+  // Continuing the original VS Code chat in a worktree is blocked for both providers.
+  await open(here, "worktree");
+  expect(resume.command("resume", "codex:vscode-codex-01")).toContain(
+    "Current checkout",
+  );
+  expect(resume.command("resume", "claude:vscode-claude-01")).toContain(
+    "Current checkout",
+  );
+  expect(continued).toHaveBeenCalledTimes(3);
+
+  // Switching to copy allows continuing in a worktree without `original`.
+  act(() => setVsCodeCodexChats("copy"));
+  await open(here, "worktree");
+  resume.command("resume", "codex:vscode-codex-01");
+  resume.command("resume", "claude:vscode-claude-01");
+  await act(() => new Promise((r) => setTimeout(r)));
+  expect(continued.mock.calls.slice(3).map((c) => c[1])).toEqual([
+    { provider: "codex", session: "vscode-codex-01" },
+    { provider: "claude", session: "vscode-claude-01" },
+  ]);
 });

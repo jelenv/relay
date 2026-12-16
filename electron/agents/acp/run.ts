@@ -135,7 +135,7 @@ async function runAcpTurn(
   options: AgentOptions,
   observe?: Observe,
 ): Promise<string> {
-  const { signal, job } = options;
+  const { signal, job, onText } = options;
   const name = agentName(profile.provider);
   signal.throwIfAborted();
   if (job.kind === "compact" && !profile.compact)
@@ -249,13 +249,7 @@ async function runAcpTurn(
     reportUsage(options, profile, result, speed);
     if (!signal.aborted && refusals.endedBy(result, turn.answer()))
       throw gaveUpOnRefusals(name);
-    finish(result, turn, name);
-    const answer = turn.answer();
-    const failed = profile.failure?.(answer, calls.size > 0);
-    if (failed) {
-      options.onText("");
-      throw new Error(`${name}: ${failed}`);
-    }
+    const answer = finish(result, turn, profile, name, calls.size > 0, onText);
     if (options.interactionMode === "plan" && answer.trim())
       options.onPlan?.(answer);
     return answer;
@@ -335,19 +329,32 @@ function reportUsage(
   });
 }
 
-/** Fails the turn when how it ended says so. */
-function finish(result: AcpPromptResult, turn: TurnText, name: string) {
+/** Fails the turn when how it ended or what it answered says so; returns the answer otherwise. */
+function finish(
+  result: AcpPromptResult,
+  turn: TurnText,
+  profile: AcpProfile,
+  name: string,
+  hadCalls: boolean,
+  onText: (text: string) => void,
+) {
+  if (result.stopReason === "cancelled") throw new Error("Cancelled by you.");
+  const answer = turn.answer();
+  const failed = profile.failure?.(answer, hadCalls);
+  if (failed) {
+    onText("");
+    throw failed instanceof Error ? failed : new Error(`${name}: ${failed}`);
+  }
   switch (result.stopReason) {
-    case "cancelled":
-      throw new Error("Cancelled by you.");
     case "refusal":
-      throw new Error(`${name} refused to go on.`);
+      throw profile.refusal?.(answer) ?? new Error(`${name} refused to go on.`);
     case "max_tokens":
-      if (!turn.answer())
+      if (!answer)
         throw new Error(`${name} ran out of tokens before it answered.`);
-      return;
+      return answer;
     case "max_turn_requests":
-      if (!turn.answer())
+      if (!answer)
         throw new Error(`${name} reached its limit of steps for one turn.`);
   }
+  return answer;
 }

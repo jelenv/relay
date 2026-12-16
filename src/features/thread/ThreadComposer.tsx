@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, type ReactNode, type Ref } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import { agentName } from "../../../shared/agents";
 import { AdvisorPeek } from "../agents/AdvisorPeek";
@@ -34,7 +34,8 @@ import {
   type ComposerHandle,
 } from "../composer/ProjectComposer";
 import { sentHistory } from "../composer/prompt-history";
-import { SubagentsIndicator } from "../agent-turn/Subagents";
+import { ThreadSubagents } from "./ThreadSubagents";
+import { ThreadVsCodeLink } from "../continue-session/OpenInVsCode";
 import { StartedChip } from "../agent-turn/StartedChip";
 import { ThreadNotice } from "./ThreadNotice";
 import { IconButton } from "../../ui/ui";
@@ -273,7 +274,6 @@ export function ThreadComposer({
   onOpenAgent: (id: string) => void;
   onOpenTurnDiff: (target: TurnDiffTarget) => void;
 }) {
-  const qc = useQueryClient();
   // Off, a guess the last answer already has isn't offered either.
   const predictions = useQuery({
     queryKey: ["composer-predictions"],
@@ -374,26 +374,16 @@ export function ThreadComposer({
           {scopeButtons}
           {notesChip}
           <StartedChip />
+          {!root && <ThreadVsCodeLink chat={chat} agent={conversation.agent} />}
           {agentBatch.length > 0 && (
-            <SubagentsIndicator
+            <ThreadSubagents
+              chatId={chat?.id}
               batch={agentBatch}
               earlier={earlierBatches}
               projectRoot={worktree.folder}
               onOpen={onOpenAgent}
               onClear={clearAgents}
-              onStop={async (id) => {
-                if (!chat) return;
-                try {
-                  await api.stopProjectChatAgent(chat.id, id);
-                } catch (e) {
-                  setError(e);
-                  throw e;
-                } finally {
-                  void qc.invalidateQueries({
-                    queryKey: ["project-chat-agents", chat.id],
-                  });
-                }
-              }}
+              onError={setError}
             />
           )}
           <ThreadWhere

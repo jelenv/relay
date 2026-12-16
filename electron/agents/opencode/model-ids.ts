@@ -45,6 +45,7 @@ const providerNames = new Map(
     mistral: "Mistral",
     "amazon-bedrock": "Amazon Bedrock",
     vercel: "Vercel AI Gateway",
+    "colab-g4": "Colab G4",
   }),
 );
 

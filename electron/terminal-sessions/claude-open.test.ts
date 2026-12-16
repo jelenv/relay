@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { claudeOpen, runningSince } from "./claude-open";
+import { claudeOpen, claudeVsCodeOpen, runningSince } from "./claude-open";
 
 let dir: string;
 
@@ -77,4 +77,30 @@ it("reads running processes' start times as Claude Code records them", async () 
       /^\w{3} \w{3} \d{1,2} \d\d:\d\d:\d\d \d{4}$/,
     );
   else expect(running.has(process.pid)).toBe(true);
+});
+
+it("filters claudeVsCodeOpen to live claude-vscode sessions only", async () => {
+  const home = join(dir, "claude");
+  await mkdir(join(home, "sessions"), { recursive: true });
+  await list(home, 201, {
+    sessionId: "vscode-live",
+    entrypoint: "claude-vscode",
+  });
+  await list(home, 202, {
+    sessionId: "cli-live",
+    entrypoint: "cli",
+  });
+  await list(home, 203, {
+    sessionId: "vscode-exited",
+    entrypoint: "claude-vscode",
+  });
+  const open = await claudeVsCodeOpen(
+    [home],
+    async () =>
+      new Map<number, string | undefined>([
+        [201, undefined],
+        [202, undefined],
+      ]),
+  );
+  expect([...open]).toEqual(["vscode-live"]);
 });

@@ -34,7 +34,7 @@ diffDeletion). Only the roles change, to the ones this layout needs:
 | `strong` / `onStrong` | dark circle button, effort slider, tooltip | `text` / `surface` | `#171717` / `#FAFAFA` inverted in dark |
 | `bubble` / `onBubble` | the user's message | `accentSoft` / `text` | `#E4EFF6` / `#1A2A35` |
 | `send` / `onSend` | the send button when there's text | `send` ?: `accent` | `strong` unless the desktop sends one |
-| `accent` | links, focus, Relay mark, small brand touches | `accent` | `#C86858` coral / `#E08A78` |
+| `accent` | links, focus, Relay mark, small brand touches | `accent` | `#6565A9` / `#AAA8E5` lavender (desktop default) |
 | `line` | the rare hairline (inputs, toast rim) | `border` | `#E2E2E2` / `#FFFFFF1A` |
 | status: `success`, `danger`, `warning`, `info`, `waiting` | as today | — | as today |
 | diff: `added`, `removed` (+ bg) | diff text and backgrounds | `diffAddition` / `diffDeletion` | `#53A664`/`#C8285A` |

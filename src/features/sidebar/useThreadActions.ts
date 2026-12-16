@@ -166,12 +166,10 @@ export function useThreadActions({
     action: ChatTriage,
     back?: () => void,
   ) => {
+    setError(undefined);
     // Mark unread, auto-settle and pin leave its Activity section alone, and with it any undo.
-    const moves =
-      action.kind !== "unread" &&
-      action.kind !== "auto-settle" &&
-      action.kind !== "pin";
-    const token = moves ? undos.claim([c.id]) : undefined;
+    const keepsSection = ["unread", "auto-settle", "pin"].includes(action.kind);
+    const token = keepsSection ? undefined : undos.claim([c.id]);
     const before = triageState(c);
     patch(c, (entry) => triaged(entry, action, Date.now()));
     const done = api.triageProjectChat(c.id, action);

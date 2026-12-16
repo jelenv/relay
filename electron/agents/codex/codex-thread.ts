@@ -9,10 +9,11 @@ import type { codexHelperSandbox } from "./codex-helper-sandbox";
 import type { CodexPolicy } from "./codex-policy";
 import {
   configReadSchema,
+  threadReadNameSchema,
   threadStartedSchema,
   type CodexThreadStarted,
 } from "./codex-schemas";
-import type { CodexTransport } from "./codex-transport";
+import { CodexRequestError, type CodexTransport } from "./codex-transport";
 
 /** Where a Codex app server finds the token for Relay's tools. */
 export const RELAY_TOKEN_ENV = "RELAY_MCP_TOKEN";
@@ -67,6 +68,177 @@ async function pauseLeftoverGoal(
   else goals.goal = goal;
 }
 
+/** Codex turns down resuming or forking an archived thread. */
+const archivedThread = (error: unknown) =>
+  error instanceof CodexRequestError &&
+  error.code === -32600 &&
+  /^session [\w-]+ is archived\b/.test(error.errorMessage);
+
+/**
+ * Opens a thread that may be archived, as Relay archives a thread's along
+ * with it: brought back first, since the run carries it on. When `rearchive`
+ * is set (a fork from an archived thread), puts the source thread back in
+ * the archive right after so a reply, side turn or fork never leaves it out.
+ */
+export async function openArchived<T>(
+  transport: CodexTransport,
+  threadId: string,
+  open: () => Promise<T>,
+  rearchive = false,
+): Promise<T> {
+  try {
+    return await open();
+  } catch (error) {
+    if (!archivedThread(error)) throw error;
+    await transport.request("thread/unarchive", { threadId });
+    try {
+      return await open();
+    } finally {
+      if (rearchive)
+        await transport.request("thread/archive", { threadId }).catch(() => {});
+    }
+  }
+}
+
+/**
+ * A copy of the session the run continues. A fork keeps the original's first
+ * prompt as its preview, so the Codex app and VS Code would list the copy as
+ * a twin of the original unless it gets a name of its own.
+ */
+async function forkThread(
+  transport: CodexTransport,
+  options: AgentOptions,
+  fork: NonNullable<NonNullable<AgentOptions["session"]>["fork"]>,
+  settings: object,
+) {
+  return openArchived(
+    transport,
+    fork.thread,
+    () =>
+      transport.call(
+        "thread/fork",
+        {
+          threadId: fork.thread,
+          // None: the whole thread, a turn still running included.
+          ...(fork.at ? { lastTurnId: fork.at } : {}),
+          excludeTurns: true,
+          ...settings,
+          ephemeral: !options.session,
+        },
+        threadStartedSchema,
+      ),
+    true,
+  );
+}
+
+/** Resumes the run's session, forks the one it copies, or starts a new one. */
+function threadCall(
+  transport: CodexTransport,
+  options: AgentOptions,
+  settings: object,
+) {
+  const id = options.session?.id;
+  const fork = options.session?.fork;
+  const ephemeral = !options.session;
+  if (id)
+    return openArchived(transport, id, () =>
+      transport.call(
+        "thread/resume",
+        { threadId: id, excludeTurns: true, ...settings, ephemeral },
+        threadStartedSchema,
+      ),
+    );
+  if (fork) return forkThread(transport, options, fork, settings);
+  return transport.call(
+    "thread/start",
+    { ...settings, ephemeral },
+    threadStartedSchema,
+  );
+}
+
+/** What Codex currently calls `threadId`, or undefined if unavailable. */
+async function readCodexThreadName(
+  transport: CodexTransport,
+  threadId: string,
+) {
+  const response = await transport
+    .call(
+      "thread/read",
+      { threadId, includeTurns: false },
+      threadReadNameSchema,
+    )
+    .catch(() => undefined);
+  return response?.thread.name?.trim() || undefined;
+}
+
+/**
+ * Names the thread for VS Code and the Codex app, which list it, once per
+ * name its server hears. Only a label there: a Codex without names still
+ * runs the turn. Preserves any name the user set directly in VS Code.
+ */
+async function nameThread(
+  transport: CodexTransport,
+  connection: CodexConnection,
+  threadId: string,
+  session: AgentOptions["session"],
+  currentName?: string,
+) {
+  const name = session?.name;
+  if (!name || connection.threadName === name) return;
+  // On an existing thread, check whether Codex already has a name Relay didn't set.
+  if (session.id) {
+    const existing =
+      currentName?.trim() || (await readCodexThreadName(transport, threadId));
+    if (existing && existing !== session.named) {
+      connection.threadName = name;
+      return;
+    }
+  }
+  const named = await transport
+    .request("thread/name/set", { threadId, name })
+    .then(
+      () => true,
+      () => false,
+    );
+  connection.threadName = name;
+  if (named) await session?.onNamed?.(name);
+}
+
+/** The run's thread, started, resumed or forked, and named for VS Code. */
+async function startThread(
+  transport: CodexTransport,
+  connection: CodexConnection,
+  options: AgentOptions,
+  settings: object,
+) {
+  const started = await threadCall(transport, options, settings);
+  await nameThread(
+    transport,
+    connection,
+    started.thread.id,
+    options.session,
+    started.thread.name ?? undefined,
+  );
+  return started;
+}
+
+/** The thread a server Relay kept already has, readied for this run. */
+async function keptThread(
+  transport: CodexTransport,
+  connection: CodexConnection,
+  kept: CodexThreadStarted,
+  options: AgentOptions,
+) {
+  await nameThread(transport, connection, kept.thread.id, options.session);
+  // A hosted server can predate this Relay build. Enable the tool in its
+  // live process too, without closing the user's saved conversation.
+  if (options.onQuestions)
+    await transport.request("experimentalFeature/enablement/set", {
+      enablement: { send_message_to_user_async: true },
+    });
+  return kept;
+}
+
 /**
  * The thread a run works on: the one its server already has, or one it
  * starts, resumes or forks with this run's settings. `policy` is left out
@@ -81,15 +253,7 @@ export async function openCodexThread(
 ): Promise<CodexThreadStarted> {
   const { job } = options;
   const kept = connection.started;
-  if (kept) {
-    // A hosted server can predate this Relay build. Enable the tool in its
-    // live process too, without closing the user's saved conversation.
-    if (options.onQuestions)
-      await transport.request("experimentalFeature/enablement/set", {
-        enablement: { send_message_to_user_async: true },
-      });
-    return kept;
-  }
+  if (kept) return keptThread(transport, connection, kept, options);
   await transport.request("initialize", {
     clientInfo: {
       name: "relay",
@@ -132,7 +296,6 @@ export async function openCodexThread(
       : `${projectInstructions} ${job.kind === "side" ? sideInstructions : options.relayTools ? renderPrompt(options.relayTools.renders) : ""}`;
   if (goals && options.session?.id)
     await pauseLeftoverGoal(transport, options.session.id, goals);
-  const fork = options.session?.id ? undefined : options.session?.fork;
   // A side check's fork repeats these exactly, or it misses the thread's cache.
   const settings = {
     cwd: options.cwd,
@@ -163,28 +326,7 @@ export async function openCodexThread(
       ...relayServer,
     },
   };
-  const started = await transport.call(
-    options.session?.id
-      ? "thread/resume"
-      : fork
-        ? "thread/fork"
-        : "thread/start",
-    {
-      ...(options.session?.id
-        ? { threadId: options.session.id, excludeTurns: true }
-        : fork
-          ? {
-              threadId: fork.thread,
-              // None: the whole thread, a turn still running included.
-              ...(fork.at ? { lastTurnId: fork.at } : {}),
-              excludeTurns: true,
-            }
-          : {}),
-      ...settings,
-      ephemeral: !options.session,
-    },
-    threadStartedSchema,
-  );
+  const started = await startThread(transport, connection, options, settings);
   if (policy) connection.threadSettings = settings;
   if (!policy && started.activePermissionProfile?.id !== "relay-one-off")
     throw new Error(

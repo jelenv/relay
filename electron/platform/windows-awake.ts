@@ -1,5 +1,4 @@
-import { execFile, spawn } from "node:child_process";
-import { promisify } from "node:util";
+import { spawn } from "node:child_process";
 
 /**
  * Keeps Windows from idling to sleep until the returned child ends or Relay
@@ -24,22 +23,4 @@ Wait-Process -Id ${pid}`;
     ],
     { stdio: "ignore", windowsHide: true },
   );
-}
-
-const run = promisify(execFile);
-
-/** The battery's percent left, or undefined on a computer without one. */
-export async function windowsBatteryLevel() {
-  const { stdout } = await run(
-    "powershell.exe",
-    [
-      "-NoProfile",
-      "-NonInteractive",
-      "-Command",
-      "(Get-CimInstance Win32_Battery | Select-Object -First 1).EstimatedChargeRemaining",
-    ],
-    { windowsHide: true },
-  );
-  const value = Number(stdout.trim());
-  return stdout.trim() && Number.isFinite(value) ? value : undefined;
 }

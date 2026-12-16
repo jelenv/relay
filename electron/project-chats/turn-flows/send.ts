@@ -8,8 +8,6 @@ import type {
 import {
   onComputerMessage,
   replyRoot,
-  sentBy,
-  sentSettingsOf,
   threadWorktree,
 } from "../../../shared/projects";
 import type { LineQuestion } from "../../../shared/questions";
@@ -35,7 +33,7 @@ import type { TurnHandoffs } from "./handoff-notes";
 import { forkFor, type TurnRunner } from "../turn-run";
 import type { ThreadWorktrees } from "../worktrees";
 import { errorMessage } from "../../../shared/error-message";
-import { validateSend } from "./send-validation";
+import { resumedSend, sentUserMessage, validateSend } from "./send-validation";
 
 /** How long a new worktree's first turn waits for the title it's named after. */
 const TITLE_WAIT_MS = 8000;
@@ -140,23 +138,7 @@ export class TurnSends {
     );
     // Settings picked here are the agent's own; its advisor is the thread's
     // unless they name one.
-    const resumed: ProjectChatSend = {
-      ...chat.lastInput,
-      ...(settings && { contextWindow: undefined, advisor: undefined }),
-      ...settings,
-      id: randomUUID(),
-      to: provider,
-      body: missed
-        ? `@${provider} Your previous response ended before you read what I wrote above. Check what has already been done before repeating any actions.`
-        : `@${provider} Continue from where the previous response was stopped. Check what has already been done before repeating any actions.`,
-      asyncQuestionAnswer: undefined,
-      questionMessageId: undefined,
-      pageAnswer: undefined,
-      images: undefined,
-      audio: undefined,
-      selection: undefined,
-      delivery: undefined,
-    };
+    const resumed = resumedSend(chat.lastInput, provider, missed, settings);
     await this.sendNow(id, withThreadAdvisor(resumed, chat), true);
   }
 
@@ -167,6 +149,8 @@ export class TurnSends {
     resumed = false,
     answer = true,
   ) {
+    if (!input.parentId && answer)
+      await this.core.catchUpVsCode?.(id).catch(() => {});
     const active = this.core.active.claim(id, input);
     try {
       const chat = await this.core.storage.load(id);
@@ -206,23 +190,13 @@ export class TurnSends {
         input.body,
         active.abort.signal,
       );
-      const user: ChatMessage = {
-        id: input.id,
-        role: "user",
-        body: input.body,
-        status: "complete",
-        created: Date.now(),
-        provider: asked?.provider ?? input.provider,
-        version: 1,
-        ...(resumed && { resumed: true }),
-        ...(chat.handover?.kickoff === input.id && {
-          handedOver: true as const,
-        }),
-        ...(await this.core.storage.saveAttachments(id, input)),
-        ...(input.parentId ? { parentId: input.parentId } : {}),
-        ...sentBy(input),
-        ...(asked ? { sentSettings: sentSettingsOf(input) } : {}),
-      };
+      const user = sentUserMessage(
+        chat,
+        input,
+        asked,
+        resumed,
+        await this.core.storage.saveAttachments(id, input),
+      );
       chat.messages.push(user);
       const superseded =
         asked && !resumed && !input.fromThread

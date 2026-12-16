@@ -52,6 +52,8 @@ import type { TriageState } from "./triage";
 import type { PhoneRemoteApi } from "./remote";
 import type { AgentAccountsApi } from "./agent-accounts-api";
 import type { ComputersApi } from "./computers-api";
+import type { SharedDraftsApi } from "./drafts";
+import type { ColabGpuApi } from "./colab-gpu";
 
 interface User {
   id: number;
@@ -320,7 +322,9 @@ export interface Api
     PhoneRemoteApi,
     PullReadinessApi,
     ComputersApi,
-    AgentAccountsApi {
+    AgentAccountsApi,
+    SharedDraftsApi,
+    ColabGpuApi {
   inspectSymbol(
     ref: PullRef,
     head: string,
@@ -789,27 +793,6 @@ export interface Api
   onOpenUrl(callback: (url: string) => void): () => void;
   /** A project to show: `relay <folder>` or a folder dropped on Relay. */
   onOpenProject(callback: (id: string) => void): () => void;
-  /** Every draft this computer shares with its phones; see shared/drafts. */
-  sharedDrafts(): Promise<import("./drafts").SharedDraft[]>;
-  /** This window's edits; each draft as it stands after, null once gone. */
-  writeSharedDrafts(
-    writes: import("./drafts").DraftWrite[],
-  ): Promise<(import("./drafts").SharedDraft | null)[]>;
-  /** Swaps in the version a clash kept, or with `drop` lets it go. */
-  sharedDraftOther(
-    key: string,
-    drop: boolean,
-  ): Promise<import("./drafts").SharedDraft | null>;
-  onSharedDraft(
-    callback: (change: import("./drafts").DraftChange) => void,
-  ): () => void;
-  /** Phones' sends waiting on this page's part of their draft. */
-  waitingDraftSends(): Promise<import("./drafts").HeldSend[]>;
-  onDraftSend(callback: (send: import("./drafts").HeldSend) => void): () => void;
-  finishDraftSend(
-    id: string,
-    result: import("./drafts").HeldSendResult,
-  ): Promise<void>;
   /** Saves a paste too big for a message as the draft's nth paste file; its path. */
   savePaste(text: string, n: number): Promise<string>;
 }

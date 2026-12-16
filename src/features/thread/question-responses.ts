@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from "react";
+import { traceOf } from "../../../shared/agent-trace";
 import type { ChatMessage } from "../../../shared/projects";
 
 export interface QuestionResponse {
@@ -94,15 +95,7 @@ export function questionResponses(
       summary: {
         ...last,
         id: parts[0]!.id,
-        trace: parts.flatMap(
-          (m) =>
-            m.trace ??
-            (m.activity ?? []).map((activity) => ({
-              kind: "activity" as const,
-              id: activity.id,
-              activity,
-            })),
-        ),
+        trace: parts.flatMap(traceOf),
         traceDropped,
       },
       elapsed: parts.slice(0, -1).reduce(

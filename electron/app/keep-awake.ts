@@ -3,14 +3,9 @@
 // while it has work going or a paired device may call. The screen still turns
 // off and locks; closing the lid still sleeps it.
 import { powerMonitor, powerSaveBlocker } from "electron";
-import { execFile } from "node:child_process";
-import { readdir, readFile } from "node:fs/promises";
-import { promisify } from "node:util";
 import type { ChildProcess } from "node:child_process";
-import {
-  holdWindowsAwake,
-  windowsBatteryLevel,
-} from "../platform/windows-awake";
+import { readBattery } from "../platform/battery";
+import { holdWindowsAwake } from "../platform/windows-awake";
 
 /** Below this, on battery, the computer may sleep, so a forgotten one doesn't run flat. */
 export const batteryFloor = 20;
@@ -76,8 +71,6 @@ export class KeepAwake {
   }
 }
 
-const run = promisify(execFile);
-
 function electronPower(): Power {
   if (process.platform === "win32") {
     const held = new Map<number, ChildProcess>();
@@ -95,7 +88,7 @@ function electronPower(): Power {
         held.delete(id);
       },
       onBattery: () => powerMonitor.isOnBatteryPower(),
-      batteryLevel: windowsBatteryLevel,
+      batteryLevel,
     };
   }
   return {
@@ -107,21 +100,6 @@ function electronPower(): Power {
   };
 }
 
-async function batteryLevel(): Promise<number | undefined> {
-  if (process.platform === "darwin") {
-    const { stdout } = await run("/usr/bin/pmset", ["-g", "batt"]);
-    return percent(stdout.match(/(\d+)%/)?.[1]);
-  }
-  if (process.platform === "linux") {
-    const dir = "/sys/class/power_supply";
-    const battery = (await readdir(dir)).find((name) => name.startsWith("BAT"));
-    if (battery)
-      return percent(await readFile(`${dir}/${battery}/capacity`, "utf8"));
-  }
-  return undefined;
-}
-
-function percent(text: string | undefined) {
-  const value = Number(text?.trim());
-  return text && Number.isFinite(value) ? value : undefined;
+async function batteryLevel() {
+  return (await readBattery())?.percent;
 }

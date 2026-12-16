@@ -7,6 +7,11 @@
 //   trackpad-taps <strength> <hz:ms:level:wait>...
 import Foundation
 
+// Relay stops a run after 5s, but a Relay that crashed or was killed can't:
+// past any pattern, the kernel ends this even when the motor's driver stalls.
+signal(SIGALRM, SIG_DFL)
+alarm(10)
+
 typealias CreateList = @convention(c) () -> Unmanaged<CFArray>?
 typealias GetID = @convention(c) (UnsafeMutableRawPointer, UnsafeMutablePointer<UInt64>) -> Int32
 typealias CreateActuator = @convention(c) (UInt64) -> Unmanaged<CFTypeRef>?

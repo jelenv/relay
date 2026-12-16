@@ -142,7 +142,10 @@ struct NewThreadView: View {
         }
         .relayBackground()
         .navigationTitle("New thread")
-        .usageToolbar(provider: connection.newThread?.settings.provider)
+        .usageToolbar(
+            provider: connection.newThread?.settings.provider,
+            model: connection.newThread?.settings.choice.model
+        )
         .navigationBarTitleDisplayMode(.inline)
         .task(id: connection.status.state) { await connection.loadNewThread(fresh: true) }
         .task(id: scratch && connection.status.state == .online) {

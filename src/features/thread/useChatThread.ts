@@ -8,6 +8,7 @@ import {
 import { chatKey, fetchChat } from "../../lib/chat-events";
 import { conversation, replyCounts, sideThreads } from "./chat-thread";
 import { usePoll } from "../../lib/poll";
+import { useVsCodeCatchUp } from "../continue-session/useVsCodeCatchUp";
 
 export type ChatThread = ReturnType<typeof useChatThread>;
 
@@ -19,6 +20,7 @@ export function useChatThread(
 ) {
   const poll = usePoll();
   const qc = useQueryClient();
+  useVsCodeCatchUp(chat);
   const history = useQuery({
     queryKey: chatKey(chat?.id),
     queryFn: () => fetchChat(qc, chat!.id),

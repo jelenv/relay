@@ -53,7 +53,7 @@ describe("Antigravity's sign-in on disk", () => {
         "antigravity-acp",
       ]);
       expect(env).toEqual({
-        AGY_CLI_DISABLE_AUTO_UPDATE: "1",
+        AGY_CLI_DISABLE_AUTO_UPDATE: "true",
         AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
       });
     }

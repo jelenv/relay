@@ -230,7 +230,7 @@ private struct TabChrome<Actions: ToolbarContent>: ViewModifier {
                 ToolbarItem(placement: .topBarLeading) {
                     TabTitle(
                         tab: tab, subtitle: tab == .settings ? nil : connection.statusLine, switches: tab != .settings,
-                        name: name)
+                        name: name, battery: tab == .settings ? nil : batteryShown(connection.status, connection.power))
                 }
                 .sharedBackgroundVisibility(.hidden)
                 actions
@@ -255,7 +255,8 @@ struct ComputerMenu<Label: View>: View {
         Menu {
             let lines = ComputerLines(
                 computers: connection.computers, active: connection.active, status: connection.status,
-                version: connection.overview?.version, reached: connection.reached, now: nowMs())
+                version: connection.overview?.version, reached: connection.reached, now: nowMs(),
+                battery: batteryShown(connection.status, connection.power))
             Section {
                 ForEach(connection.computers, id: \.key) { computer in
                     let here = computer.key == connection.active
@@ -318,6 +319,7 @@ private struct TabTitle: View {
     var switches = false
     /// Where the title and the computer's name are drawn, for the menu the screen lays over them.
     var name: NameSpot?
+    var battery: ComputerPower?
     @Environment(\.colors) private var colors
     @Environment(\.tabSwitch) private var switched
     /// The word showing, which is the last tab's for a moment after a switch to this one.
@@ -349,14 +351,22 @@ private struct TabTitle: View {
             .accessibilityAddTraits(.isHeader)
     }
 
+    /// After the chevron, while the computer runs on its battery.
+    private var batteryText: Text {
+        guard let battery else { return Text("") }
+        let color = battery.low ? colors.waiting : colors.muted
+        return Text("   \(Image(systemName: battery.symbol).symbolRenderingMode(.monochrome)) \(battery.label)").foregroundStyle(color)
+    }
+
     /// As Photos: the title centred on the bar's buttons, the subtitle hanging below that row.
     @ViewBuilder private var hanging: some View {
         if let subtitle, !subtitle.isEmpty {
-            Text(switches ? "\(subtitle) \(Text(Image(systemName: "chevron.down")).font(.system(size: 9, weight: .bold)).baselineOffset(1))" : "\(subtitle)")
+            Text(switches ? "\(subtitle) \(Text(Image(systemName: "chevron.down")).font(.system(size: 9, weight: .bold)).baselineOffset(1))\(batteryText)" : "\(subtitle)")
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(colors.muted)
                 .lineLimit(1)
                 .fixedSize()
+                .accessibilityLabel(battery.map { "\(subtitle), on battery, \($0.label)" } ?? subtitle)
                 .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { [name, switches] in
                     if switches { name?.frame = $0 }
                 }

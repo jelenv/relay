@@ -1,5 +1,6 @@
 import { UsageDial } from "../agents/UsageDial";
 import {
+  antigravityPoolForWindow,
   metersForModel,
   presentWindow,
   type ProviderUsage,
@@ -10,10 +11,23 @@ import {
 export const meters = (usage: ProviderUsage | undefined, now = Date.now()) =>
   usage?.windows.map((w) => presentWindow(w, now, usage.activeHours)) ?? [];
 
-/** What's left before either window stops the account; null while unknown. */
+/**
+ * What's left before limits stop the account; null while unknown. For
+ * providers with independent model pools (Antigravity), takes the best pool's
+ * headroom so one spent pool doesn't mark the whole account out.
+ */
 export function headroom(usage: ProviderUsage | undefined) {
   if (!usage?.windows.length) return null;
-  return Math.min(...meters(usage).map((m) => m.leftPercent));
+  const all = meters(usage);
+  const lowest = () => Math.min(...all.map((m) => m.leftPercent));
+  if (usage.provider !== "antigravity") return lowest();
+  const byPool = new Map<string, number>();
+  for (const meter of all) {
+    const pool = antigravityPoolForWindow(meter.id)?.name;
+    if (!pool) return lowest();
+    byPool.set(pool, Math.min(byPool.get(pool) ?? 100, meter.leftPercent));
+  }
+  return byPool.size >= 2 ? Math.max(...byPool.values()) : lowest();
 }
 
 /** An account's reported limits as thin bars. */
@@ -64,9 +78,7 @@ function AccountBar({
   return (
     <span className="account-bar" data-pace={meter.pace}>
       <span className="account-bar-top">
-        <span>
-          {meter.id ? meter.label : shortKinds[meter.kind]}
-        </span>
+        <span>{meter.id ? meter.label : shortKinds[meter.kind]}</span>
         <span className="account-bar-left">{meter.leftPercent}% left</span>
       </span>
       <span

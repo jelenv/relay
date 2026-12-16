@@ -1,5 +1,5 @@
 // Fake Claude Code and Codex session files, shaped like the ones the CLIs
-// write (Claude Code 2.1, codex-cli 0.160), for tests that must never read
+// write (Claude Code 2.1.332, codex-cli 0.172), for tests that must never read
 // the real ~/.claude or ~/.codex.
 import { mkdir, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -16,25 +16,43 @@ export async function writeClaudeSession(
   cwd: string,
   id: string,
   entries: Entry[],
-  { entrypoint = "cli", ago = 0 } = {},
+  {
+    entrypoint = "cli",
+    aiTitle,
+    ago = 0,
+  }: { entrypoint?: string; aiTitle?: string; ago?: number } = {},
 ) {
   const dir = join(home, "projects", claudeSlug(cwd));
   await mkdir(dir, { recursive: true });
   const path = join(dir, `${id}.jsonl`);
   const at = Date.parse("2026-10-06T09:00:00Z");
+  // Real sessions start with a title or owner record, before the first entry
+  // that names where they ran.
+  const head: Entry[] = [
+    ...(aiTitle ? [{ type: "ai-title", aiTitle, sessionId: id }] : []),
+    {
+      type: "session-owner",
+      accountUuid: "00000000-0000-4000-8000-000000000001",
+      organizationUuid: "00000000-0000-4000-8000-000000000002",
+      sessionId: id,
+    },
+  ];
+  const carriesEntrypoint = (e: Entry) =>
+    e.type === "user" || e.type === "assistant" || e.type === "attachment";
   await writeFile(
     path,
-    jsonl(
-      entries.map((e, i) => ({
+    jsonl([
+      ...head,
+      ...entries.map((e, i) => ({
         cwd,
         sessionId: id,
-        entrypoint,
-        version: "2.1.291",
+        ...(carriesEntrypoint(e) ? { entrypoint } : {}),
+        version: "2.1.332",
         timestamp: new Date(at + i * 1000).toISOString(),
         isSidechain: false,
         ...e,
       })),
-    ),
+    ]),
   );
   if (ago) await age(path, ago);
   return path;
@@ -141,8 +159,13 @@ export async function writeCodexSession(
   {
     source = "vscode" as string | object,
     originator = "codex-tui",
+    sessionId = id,
     ago = 0,
     name = "",
+    /** When the first turn began; left out, a fixed morning long ago. */
+    startedAt = Date.parse("2026-10-06T09:00:00Z"),
+    /** Each turn's id; left out, `turn-<n>`. */
+    turnIds = [] as string[],
   } = {},
 ) {
   const now = new Date();
@@ -155,7 +178,7 @@ export async function writeCodexSession(
     pad(now.getDate()),
   );
   await mkdir(dir, { recursive: true });
-  const at = Date.parse("2026-10-06T09:00:00Z");
+  const at = startedAt;
   let n = 0;
   const line = (type: string, payload: Entry) => ({
     timestamp: new Date(at + n++ * 1000).toISOString(),
@@ -164,16 +187,20 @@ export async function writeCodexSession(
   });
   const lines: Entry[] = [
     line("session_meta", {
+      session_id: sessionId,
       id,
+      timestamp: new Date(at).toISOString(),
       cwd,
+      runtime_workspace_roots: [cwd],
       source,
       originator,
-      cli_version: "0.160.1",
+      cli_version: "0.172.0",
+      model_provider: "openai",
       base_instructions: { text: "x".repeat(20_000) },
     }),
   ];
   turns.forEach(({ prompt, answer, done = true }, i) => {
-    const turn = `turn-${i}`;
+    const turn = turnIds[i] ?? `turn-${i}`;
     const item = (item: Entry) =>
       line("event_msg", { type: "item_completed", turn_id: turn, item });
     lines.push(

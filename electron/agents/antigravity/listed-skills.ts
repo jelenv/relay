@@ -19,6 +19,20 @@ const ownCommands = new Set([
   "teamwork",
 ]);
 
+// One of its commands, wherever it starts a word: after a space, a quote, a
+// bracket or a JSON escape such as `\n`, but not inside a path like `src/plan`.
+const COMMAND_IN_TEXT = new RegExp(
+  String.raw`(?<=^|[^\w/.:-]|\\[nrt])/(?=(?:${[...ownCommands].join("|")})(?![\w/-]|\.\w))`,
+  "gu",
+);
+
+/**
+ * Text with the CLI's commands made inert by a word joiner after the slash:
+ * Antigravity runs one wherever it appears in the prompt, quoted or not.
+ */
+export const inertAntigravityCommands = (text: string) =>
+  text.replace(COMMAND_IN_TEXT, "/\u2060");
+
 /**
  * The CLI's list as Relay offers it: its commands, then its skills. `found`
  * are the skills read from folders, which know where each one lives. The CLI

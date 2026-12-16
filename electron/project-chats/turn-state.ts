@@ -48,6 +48,8 @@ export interface TurnState {
   first: boolean;
   /** Where the agent's session stood at the end, to fork from later. */
   point?: string;
+  /** Every provider turn id this run went through, when a goal runs more than one. */
+  points?: string[];
   limit?: AgentError;
   /** The folder the agent moved the thread to, whose session was closed for it. */
   movedTo?: string;

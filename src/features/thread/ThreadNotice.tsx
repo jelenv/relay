@@ -11,6 +11,7 @@ import {
 } from "../handoff/HandoffStrip";
 import { inSetup, liveAway } from "../../../shared/handoff";
 import type { ThreadGoal } from "../../../shared/goal";
+import { VsCodeLockStrip } from "../continue-session/OpenInVsCode";
 import { GoalStrip } from "./GoalStrip";
 import {
   LimitStrip,
@@ -129,9 +130,7 @@ function PressingStrip({
     return (
       <SettledStrip whenDone={!!chat.settleWhenDone} onUnsettle={unsettle} />
     );
-  return (
-    chat.cameFrom?.abandonedAt && (
-      <AbandonedStrip computer={chat.cameFrom.computer} />
-    )
-  );
+  if (chat.cameFrom?.abandonedAt)
+    return <AbandonedStrip computer={chat.cameFrom.computer} />;
+  return <VsCodeLockStrip chat={chat} />;
 }

@@ -52,6 +52,15 @@ struct UsageTests {
         #expect(rings.map(\.leftPercent) == [76])
     }
 
+    @Test func drawsOnlyThePoolAntigravitysPickedModelUses() {
+        let windows = ["gemini-5h", "3p-5h"].map {
+            UsageWindow(kind: "session", usedPercent: 0, resetsAt: nil, periodMs: 1, id: $0)
+        }
+        #expect(planWindows("antigravity", windows, model: "gemini-4-neon").map(\.id) == ["gemini-5h"])
+        #expect(planWindows("antigravity", windows, model: "claude-opus-5-5").map(\.id) == ["3p-5h"])
+        #expect(planWindows("antigravity", windows, model: nil).map(\.id) == ["gemini-5h", "3p-5h"])
+    }
+
     @Test func holdsThePaceMarkStillOvernight() {
         let evening = present(weekly(10), at(21, 20), nineToFive)
         let morning = present(weekly(10), at(22, 8), nineToFive)

@@ -12,6 +12,7 @@ import dev.relay.android.remote.client.overview
 import dev.relay.android.remote.credentials.ComputerSeen
 import dev.relay.android.remote.credentials.CredentialStore
 import dev.relay.android.remote.credentials.Paired
+import dev.relay.android.remote.model.ComputerPower
 import dev.relay.android.remote.model.RemoteChat
 import dev.relay.android.remote.model.RemoteCredentials
 import dev.relay.android.remote.model.RemoteEvent
@@ -91,6 +92,9 @@ class Remote(
     val active: StateFlow<String?> = _active.asStateFlow()
     private val _status = MutableStateFlow(RemoteStatus(LinkState.Offline))
     val status: StateFlow<RemoteStatus> = _status.asStateFlow()
+    private val _power = MutableStateFlow<ComputerPower?>(null)
+    /** The active computer's battery as of its last tick; null without one. */
+    val power: StateFlow<ComputerPower?> = _power.asStateFlow()
     private val _overview = MutableStateFlow<RemoteOverview?>(null)
     /**
      * The active computer's overview: its last saved copy until a fresh one
@@ -419,6 +423,7 @@ class Remote(
         live = null
         _client.value = null
         _status.value = RemoteStatus(LinkState.Offline)
+        _power.value = null
     }
 
     private fun connect(start: RemoteStart): RemoteClient {
@@ -467,6 +472,8 @@ class Remote(
                 _saved.value = _saved.value.map { if (it.key == credentials.key) credentials else it }
             }
 
+            override fun onPower(power: ComputerPower?) = onLive { _power.value = power }
+
             override fun onEvent(event: RemoteEvent) = onLive {
                 when (event) {
                     is RemoteEvent.Chats -> _overview.value?.let { setOverview(it.copy(chats = event.chats)) }
@@ -492,6 +499,7 @@ class Remote(
         previous?.close()
         _client.value = next
         _status.value = next.status.value
+        _power.value = null
         if (start is RemoteStart.Pair) pairing?.client = next
         if (!_stopped.value && !parked) next.start()
         return next

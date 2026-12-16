@@ -64,6 +64,24 @@ public enum RemoteUpdate: Sendable {
     case paired(RemoteCredentials)
     /// The desktop named new addresses, or the route order changed; keep these instead.
     case credentials(RemoteCredentials)
+    /// The computer's battery, on signing in and with every tick; nil without one.
+    case power(ComputerPower?)
+}
+
+/// The computer's battery (shared/remote.ts ComputerPower).
+public struct ComputerPower: Sendable, Equatable {
+    public var onBattery: Bool
+    public var percent: Double
+
+    public init(onBattery: Bool, percent: Double) {
+        self.onBattery = onBattery
+        self.percent = percent
+    }
+
+    init?(_ json: [String: JSON]) {
+        guard let onBattery = json["onBattery"]?.bool, let percent = json["percent"]?.number else { return nil }
+        self.init(onBattery: onBattery, percent: percent)
+    }
 }
 
 /// What the phone hears, once patches are applied.

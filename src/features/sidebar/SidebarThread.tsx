@@ -11,7 +11,7 @@ import type { ThreadActions } from "./useThreadActions";
 import { NameInput } from "../../ui/NameInput";
 import { ThreadMenu } from "./ThreadMenu";
 import { StatusMark } from "./ThreadStatus";
-import { ThreadRef } from "./ThreadRef";
+import { ThreadLine } from "./ThreadLine";
 import { useTitleFade } from "./useTitleFade";
 
 const THREADS_PER_PROJECT = 5;
@@ -211,7 +211,7 @@ export function ThreadRow({
               title={c.title}
               regenerating={actions.regenerating.has(c.id)}
             />
-            {hasRef && <ThreadRef chat={c} branchIcon />}
+            <ThreadLine chat={c} showRef={hasRef} />
           </span>
           {withProject && (
             <small className="sb-thread-project">

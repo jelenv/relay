@@ -4,13 +4,20 @@ import { lenient, named } from "../schema-kit";
 /** Only the fields Relay reads are listed; whatever else Codex adds passes through. */
 export const threadStartedSchema = z
   .object({
-    thread: z.object({ id: z.string() }).loose(),
+    thread: z.object({ id: z.string(), name: lenient(z.string()) }).loose(),
     model: lenient(z.string()),
     reasoningEffort: lenient(z.string()),
     activePermissionProfile: lenient(z.object({ id: z.string() }).loose()),
   })
   .loose();
 export type CodexThreadStarted = z.infer<typeof threadStartedSchema>;
+
+/** Answers `thread/read` when checking a thread's current name. */
+export const threadReadNameSchema = z
+  .object({
+    thread: z.object({ name: lenient(z.string()) }).loose(),
+  })
+  .loose();
 
 /** Answers `turn/start` and `review/start`. */
 export const turnStartedSchema = z

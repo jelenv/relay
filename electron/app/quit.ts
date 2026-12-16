@@ -1,6 +1,19 @@
 import { app, dialog } from "electron";
 import type { AppWindow } from "./window";
 
+/** Async confirmation run before a user-initiated quit (skipped on restarts). */
+export type QuitGuard = () => Promise<"allow" | "cancel">;
+
+const quitGuards = new Set<QuitGuard>();
+
+/** Registers a pre-quit guard; returns its unsubscribe function. */
+export function registerQuitGuard(guard: QuitGuard): () => void {
+  quitGuards.add(guard);
+  return () => {
+    quitGuards.delete(guard);
+  };
+}
+
 interface QuitSteps {
   window: AppWindow;
   /** False until startup has loaded the store; quitting then has nothing to save. */
@@ -28,6 +41,8 @@ export class Quit {
   ready = false;
   /** The user already agreed to stop background work. */
   confirmed = false;
+  /** Registered pre-quit guards already approved this quit attempt. */
+  private guardsPassed = false;
   /** Relay is restarting, not quitting: the agent host keeps the agents' sessions. */
   detaching = false;
   private flushing = false;
@@ -73,6 +88,7 @@ export class Quit {
     this.cancelling = true;
     this.detaching = false;
     this.confirmed = false;
+    this.guardsPassed = false;
     this.requested = false;
     const cancelled = [...this.cancellations];
     this.cancellations.clear();
@@ -100,6 +116,24 @@ export class Quit {
     // added once it's ready runs instead of it.
     for (const signal of ["SIGTERM", "SIGINT"] as const)
       process.on(signal, () => this.restart());
+  }
+
+  private runGuards() {
+    if (this.asking) return;
+    this.asking = true;
+    void (async () => {
+      for (const guard of [...quitGuards]) {
+        const verdict = await guard().catch(() => "allow" as const);
+        if (verdict === "cancel") {
+          this.asking = false;
+          void this.cancel();
+          return;
+        }
+      }
+      this.asking = false;
+      this.guardsPassed = true;
+      app.quit();
+    })();
   }
 
   private beforeQuit(event: Electron.Event) {
@@ -139,6 +173,10 @@ export class Quit {
           }
           this.cancel();
         });
+      return;
+    }
+    if (!this.guardsPassed && !this.detaching && quitGuards.size > 0) {
+      this.runGuards();
       return;
     }
     // Its unsaved-edits prompt can still cancel the quit, so the window closes

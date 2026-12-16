@@ -1,7 +1,9 @@
 package dev.relay.android.features.thread.logic
 
 import dev.relay.android.remote.model.AgentActivity
+import dev.relay.android.remote.model.AgentQuestion
 import dev.relay.android.remote.model.AgentTrace
+import dev.relay.android.remote.model.AsyncAgentQuestions
 import dev.relay.android.remote.model.ChatMessage
 import dev.relay.android.remote.model.McpCall
 import java.io.File
@@ -171,5 +173,24 @@ class TurnWordsTest {
         assertEquals("Pondering", thinkingWord("m1", 5_999))
         assertEquals("Puzzling", thinkingWord("msg-abcdef-123", 1_760_000_000_000))
         assertEquals("Scheming", thinkingWord("\uD83D\uDE05x", 12_000))
+    }
+
+    @Test fun dropsSavedCommentaryThatMatchesAnAsyncQuestionGroup() {
+        val asked = message(listOf(
+            AgentTrace("commentary", "note", text = "Checking layout."),
+            act(call("c1", "command", "complete")),
+            AgentTrace("commentary", "call_q", text = "What finish?\n- Matte black"),
+            act(call("c2", "command", "complete")),
+        )).copy(
+            questions = listOf(
+                AsyncAgentQuestions(
+                    id = "call_q",
+                    questions = listOf(AgentQuestion(id = "0", question = "What finish?")),
+                ),
+            ),
+        )
+        val turn = readTurn(asked)
+        assertEquals(listOf("note", "c1", "c2"), turn.shown.map { it.id })
+        assertEquals(listOf("note", "c1"), groupTrace(turn.shown).map { it.id })
     }
 }

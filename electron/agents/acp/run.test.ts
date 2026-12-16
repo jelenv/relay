@@ -995,6 +995,8 @@ it("shows Antigravity's CommandLine in approval details", async () => {
 });
 
 it("fails an Antigravity turn on a mid-turn Google error even after tool calls ran", async () => {
+  const { antigravityFailure, antigravityRefusal } =
+    await import("../antigravity");
   const { acp, root } = await agent(
     {
       turn: [
@@ -1010,13 +1012,40 @@ it("fails an Antigravity turn on a mid-turn Google error even after tool calls r
         say("⚠ RESOURCE_EXHAUSTED (code 429): Quota exceeded"),
       ],
     },
-    { failure: (await import("../antigravity")).antigravityFailure },
+    { failure: antigravityFailure, refusal: antigravityRefusal },
   );
   const onText = vi.fn();
-  await expect(runAcp(acp, options(root, { onText }))).rejects.toThrow(
-    "Antigravity: RESOURCE_EXHAUSTED (code 429): Quota exceeded",
-  );
+  await expect(runAcp(acp, options(root, { onText }))).rejects.toMatchObject({
+    kind: "usageLimit",
+    provider: "antigravity",
+    message: "Antigravity: RESOURCE_EXHAUSTED (code 429): Quota exceeded",
+  });
   expect(onText).toHaveBeenLastCalledWith("");
+});
+
+it("turns Antigravity's refusal stop reason into a usageLimit error while leaving other agents' refusals alone", async () => {
+  const { antigravityFailure, antigravityRefusal } =
+    await import("../antigravity");
+  const agy = await agent(
+    {
+      turn: [say("Usage limit reached. Resets in 5m.")],
+      stopReason: "refusal",
+    },
+    { failure: antigravityFailure, refusal: antigravityRefusal },
+  );
+  await expect(runAcp(agy.acp, options(agy.root))).rejects.toMatchObject({
+    kind: "usageLimit",
+    provider: "antigravity",
+    resetsAt: expect.any(Number),
+  });
+
+  const other = await agent(
+    { turn: [], stopReason: "refusal" },
+    { provider: "opencode", name: "OpenCode" },
+  );
+  await expect(runAcp(other.acp, options(other.root))).rejects.toThrow(
+    "OpenCode refused to go on.",
+  );
 });
 
 it("offers no Always when the agent has several, rather than picking the broadest", async () => {

@@ -325,16 +325,19 @@ describe("answers that aren't Go's limits", () => {
       ],
     };
     const reads: string[] = [];
-    const answers = await usageLimits({} as ProjectChat, (provider, force) => {
-      reads.push(provider);
-      if (provider === "opencode")
-        return readProviderUsage(provider, force, account());
-      return Promise.resolve(
-        provider === "claude"
-          ? claude
-          : { provider, windows: [], message: `Sign in with ${provider}` },
-      );
-    });
+    const answers = await usageLimits(
+      { messages: [] } as Partial<ProjectChat> as ProjectChat,
+      (provider, force) => {
+        reads.push(provider);
+        if (provider === "opencode")
+          return readProviderUsage(provider, force, account());
+        return Promise.resolve(
+          provider === "claude"
+            ? claude
+            : { provider, windows: [], message: `Sign in with ${provider}` },
+        );
+      },
+    );
     expect(reads).toEqual([...usageProviders]);
     expect(answers.map((a) => a.agent)).toEqual([...usageProviders]);
     expect(answers.find((a) => a.agent === "opencode")).toEqual({

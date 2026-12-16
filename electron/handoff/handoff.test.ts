@@ -2605,7 +2605,13 @@ it("lists the other computer's own threads and the ones it took from here, not a
   );
   const handoffId = (await laptop.chats.get(sent.id)).sentTo!.id;
 
-  const [listed] = await sender.threads.list();
+  // The list reads the pushed thread summaries, which catch up after storage.
+  const listed = await vi.waitFor(async () => {
+    const [computer] = await sender.threads.list();
+    const followed = computer?.threads.find((t) => t.id === handoffId);
+    expect(followed?.here).toBeDefined();
+    return computer;
+  });
   expect(listed).toMatchObject({
     id: computerId,
     online: true,

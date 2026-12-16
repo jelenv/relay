@@ -45,6 +45,7 @@ import dev.relay.android.remote.model.IssueHit
 import dev.relay.android.remote.model.IssueRepo
 import dev.relay.android.remote.model.PullMerged
 import dev.relay.android.remote.model.RemoteChatSummary
+import dev.relay.android.remote.model.ComputerPower
 import dev.relay.android.remote.model.RemoteOverview
 import dev.relay.android.remote.model.RemoteProject
 import dev.relay.android.ui.CircleButton
@@ -100,7 +101,7 @@ class ShellShots : ShotTest() {
     }
 
     @Composable
-    private fun Home(tab: HomeTab, empty: Boolean = false, pane: Boolean = false, selected: String? = null, onTab: (HomeTab) -> Unit = {}, name: String = "MacBook Pro") {
+    private fun Home(tab: HomeTab, empty: Boolean = false, pane: Boolean = false, selected: String? = null, onTab: (HomeTab) -> Unit = {}, name: String = "MacBook Pro", battery: ComputerPower? = null) {
         CompositionLocalProvider(
             LocalToasts provides remember { ToastState() },
         ) {
@@ -110,7 +111,7 @@ class ShellShots : ShotTest() {
                 header = {
                     HomeHeader(
                         tab, {}, {},
-                        computer = { ComputerNameLine(name, RelayTheme.type.body.copy(fontWeight = FontWeight.Medium), {}, color = RelayTheme.colors.inkSoft) },
+                        computer = { ComputerNameLine(name, RelayTheme.type.body.copy(fontWeight = FontWeight.Medium), {}, color = RelayTheme.colors.inkSoft, battery = battery) },
                         hasFilter = tab == HomeTab.Threads,
                         filter = { FilterButton(RemoteOverview("m", projects = projects, chats = chats), ThreadFilter(), {}) },
                     )
@@ -190,6 +191,14 @@ class ShellShots : ShotTest() {
     }
 
     /** On the desktop's palette, over Android's three buttons (48dp). */
+    @Test
+    fun battery() {
+        for (dark in listOf(false, true)) {
+            Shot("shell-battery", dark = dark) { Home(HomeTab.Threads, name = "MacBook-Pro-4", battery = ComputerPower(true, 62.0)) }
+            Shot("shell-battery-low", dark = dark) { Home(HomeTab.Threads, name = "MacBook-Pro-4", battery = ComputerPower(true, 14.0)) }
+        }
+    }
+
     @Test
     fun desktopPalette() {
         Shot("shell-desk-home") { Desk { Home(HomeTab.Threads) } }

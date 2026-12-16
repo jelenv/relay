@@ -11,6 +11,7 @@ import {
   AcpRegistry,
   configureAcpRegistry,
   configureAntigravity,
+  sweepAntigravityUsageTokens,
 } from "../agents/acp";
 import { configureCursor } from "../agents/cursor/sdk";
 import { keepUsageHistory } from "../agents/usage-history";
@@ -74,7 +75,9 @@ export function downloadedAgents(
     store: join(dir, "cursor-agents"),
     fetch,
   });
-  configureAntigravity({ root: join(dir, "antigravity"), fetch });
+  const antigravityDir = join(dir, "antigravity");
+  configureAntigravity({ root: antigravityDir, fetch });
+  void sweepAntigravityUsageTokens(antigravityDir);
   const releases = new AgentReleases({ ...machineIo, fetch }, 15_000);
   const registry = new AcpRegistry(join(dir, "acp-agents"), fetch, {
     npmRelease: (pkg, version) => releases.aged(pkg, version, false),

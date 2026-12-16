@@ -4,6 +4,7 @@ import { access } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import { sessionOrigin } from "../../shared/terminal-sessions";
 import { codexActivity } from "../agents/activity";
 import { codexSessionOrigin, codexText } from "./codex";
 import { Transcript } from "./transcript";
@@ -24,6 +25,7 @@ export interface StoredCodexSession {
   updated: number;
   turns: number;
   app?: true;
+  vscode?: true;
   path: string;
   storage: "sqlite";
 }
@@ -75,7 +77,7 @@ export async function storedCodexSessions(
       for (const row of rows) {
         const thread = threadSchema.parse(row);
         const origin = codexSessionOrigin(thread);
-        if (!origin.terminal && !origin.app) continue;
+        if (!origin.terminal && !origin.app && !origin.vscode) continue;
         const { turns } = count.get(thread.id) as { turns: number };
         if (!turns) continue;
         found.push({
@@ -83,7 +85,7 @@ export async function storedCodexSessions(
           title: thread.title,
           updated: thread.updated,
           turns,
-          ...(origin.app ? { app: true as const } : {}),
+          ...sessionOrigin(origin),
           path,
           storage: "sqlite",
         });
@@ -188,7 +190,7 @@ export async function storedCodexFolders(home: string) {
       .all()) {
       const origin = codexSessionOrigin(row);
       if (
-        (origin.app || origin.terminal) &&
+        (origin.app || origin.terminal || origin.vscode) &&
         typeof row.cwd === "string" &&
         !folders.has(row.cwd)
       )

@@ -3,12 +3,12 @@
 // `thread/read` returns the same, but a long session's answer outgrows the
 // frame Relay allows, so the file is read instead.
 import { fileURLToPath } from "node:url";
-import type { AgentActivity } from "../../shared/projects";
+import type { AgentActivity, ChatMessage } from "../../shared/projects";
 import { codexActivity } from "../agents/activity";
 import { eachLine, headLines, parsed } from "./scan";
 import { Transcript, type Imported } from "./transcript";
 
-/** Where a session ran and whether it came from the `codex` command in a terminal or the Codex app. */
+/** Where a session ran and whether it came from the `codex` command, the Codex app or its VS Code extension. */
 export async function codexOrigin(path: string) {
   let lines = await headLines(path);
   // `session_meta` carries the base instructions; a long set outgrows the usual read.
@@ -29,18 +29,24 @@ export function codexSessionOrigin(payload: {
   originator?: unknown;
   source?: unknown;
 }) {
-  const session = payload.source === "cli" || payload.source === "vscode";
+  // A subagent's source is an object; a chat's is one of these strings.
+  const chatSource = payload.source === "cli" || payload.source === "vscode";
+  const fromTui = payload.originator === "codex-tui";
+  const fromDesktop =
+    payload.originator === "Codex Desktop" ||
+    (payload.originator == null && payload.source === "vscode");
+  // The VS Code extension sets CODEX_INTERNAL_ORIGINATOR_OVERRIDE to "codex_vscode".
+  // Its MCP and subagent helpers set the same originator but not a chat's source.
+  const fromVsCode =
+    payload.originator === "codex_vscode" && payload.source === "vscode";
   return {
     // The TUI says "vscode" as its source since 0.160 and older ones said "cli",
-    // so the originator decides; a subagent's source is an object.
+    // so the originator decides.
     terminal:
-      (payload.originator === "codex-tui" && session) ||
+      (fromTui && chatSource) ||
       (payload.source === "cli" && payload.originator !== "relay"),
-    ...((payload.originator === "Codex Desktop" ||
-      (payload.originator == null && payload.source === "vscode")) &&
-    session
-      ? { app: true as const }
-      : {}),
+    ...(fromDesktop && chatSource ? { app: true as const } : {}),
+    ...(fromVsCode ? { vscode: true as const } : {}),
   };
 }
 
@@ -62,14 +68,34 @@ export const codexText = (content: unknown) =>
 
 /** A session's first prompt and how many it holds. */
 export async function codexSummary(path: string) {
-  let first = "",
-    turns = 0;
-  await eachLine(path, ['"type":"UserMessage"'], (line) => {
-    const item = parsed(line)?.payload?.item;
-    if (item?.type !== "UserMessage") return;
-    turns++;
-    first ||= codexText(item.content);
-  });
+  let first = "";
+  let turns = 0;
+  let currentTurn: string | undefined;
+  const counted = new Set<string>();
+  await eachLine(
+    path,
+    ['"type":"task_started"', '"type":"UserMessage"', '"type":"user_message"'],
+    (line) => {
+      const payload = parsed(line)?.payload;
+      if (payload?.type === "task_started") {
+        if (typeof payload.turn_id === "string") currentTurn = payload.turn_id;
+        return;
+      }
+      if (payload?.item?.type === "UserMessage") {
+        const id =
+          typeof payload.turn_id === "string" ? payload.turn_id : currentTurn;
+        if (id && counted.has(id)) return;
+        if (id) counted.add(id);
+        turns++;
+        first ||= codexText(payload.item.content);
+      } else if (payload?.type === "user_message") {
+        if (currentTurn && counted.has(currentTurn)) return;
+        if (currentTurn) counted.add(currentTurn);
+        turns++;
+        first ||= String(payload.message ?? "").trim();
+      }
+    },
+  );
   return { first, turns };
 }
 
@@ -157,18 +183,99 @@ const time = (line: Record<string, any>) => {
   return Number.isFinite(at) ? at : 0;
 };
 
-/** The conversation in a rollout; a finished turn's id is where a fork can cut it. */
-export async function codexHistory(file: string, session: string) {
+/** The lines of a rollout a transcript is read from. */
+async function transcriptLines(file: string) {
   const lines: Record<string, any>[] = [];
   await eachLine(
     file,
-    ['"item_completed"', '"task_complete"', '"turn_aborted"', '"turn_context"'],
+    [
+      '"item_completed"',
+      '"task_complete"',
+      '"turn_aborted"',
+      '"turn_context"',
+      '"task_started"',
+      '"user_message"',
+      '"agent_message"',
+    ],
     (line) => {
       const entry = parsed(line);
       if (entry) lines.push(entry);
     },
   );
-  return codexTranscript(lines, session);
+  return itemLines(lines);
+}
+
+/**
+ * The lines with every turn told in `item_completed` items. Codex before
+ * 0.172, which VS Code's extension still bundles, wrote a turn's prompt and
+ * answers as `user_message` and `agent_message` events instead, and its tool
+ * calls as scripts the thread can't show; those turns keep what was said.
+ */
+function itemLines(lines: Record<string, any>[]) {
+  const itemTurns = new Set(
+    lines.flatMap((l) =>
+      l.payload?.type === "item_completed" ? [l.payload.turn_id] : [],
+    ),
+  );
+  let turn: unknown;
+  let said = 0;
+  return lines.flatMap((line) => {
+    const payload = line.payload ?? {};
+    if (payload.type === "task_started") turn = payload.turn_id;
+    const spokenEvent =
+      payload.type === "user_message" || payload.type === "agent_message";
+    if (!spokenEvent) return [line];
+    if (typeof turn !== "string" || itemTurns.has(turn)) return [];
+    const text = [{ type: "Text", text: String(payload.message ?? "") }];
+    const item =
+      payload.type === "user_message"
+        ? { type: "UserMessage", content: text }
+        : {
+            type: "AgentMessage",
+            id: `said-${turn}-${said++}`,
+            phase: payload.phase,
+            content: text,
+          };
+    return [
+      { ...line, payload: { type: "item_completed", turn_id: turn, item } },
+    ];
+  });
+}
+
+/** The conversation in a rollout; a finished turn's id is where a fork can cut it. */
+export async function codexHistory(file: string, session: string) {
+  return codexTranscript(await transcriptLines(file), session);
+}
+
+/** A finished turn in a Codex thread's file, as thread messages. */
+export interface CodexTurn {
+  id: string;
+  startedAt: number;
+  messages: ChatMessage[];
+}
+
+/** The finished turns a Codex thread's file holds, oldest first. */
+export async function codexTurns(
+  file: string,
+  session: string,
+): Promise<CodexTurn[]> {
+  const byTurn = new Map<string, Record<string, any>[]>();
+  const finished = new Set<string>();
+  for (const line of await transcriptLines(file)) {
+    const turn = line.payload?.turn_id;
+    if (typeof turn !== "string") continue;
+    if (!byTurn.has(turn)) byTurn.set(turn, []);
+    byTurn.get(turn)!.push(line);
+    const type = line.payload.type;
+    if (type === "task_complete" || type === "turn_aborted") finished.add(turn);
+  }
+  return [...byTurn]
+    .filter(([id]) => finished.has(id))
+    .map(([id, lines]) => ({
+      id,
+      startedAt: time(lines[0]!),
+      messages: codexTranscript(lines, session).messages,
+    }));
 }
 
 export function codexTranscript(
@@ -197,8 +304,8 @@ export function codexTranscript(
     if (payload.type !== "item_completed") continue;
     const item = payload.item ?? {};
     if (item.type === "UserMessage") {
-      transcript.prompt(codexText(item.content) || "(empty message)", at);
-      turn = payload.turn_id;
+      turn = typeof payload.turn_id === "string" ? payload.turn_id : undefined;
+      transcript.prompt(codexText(item.content) || "(empty message)", at, turn);
       continue;
     }
     if (payload.turn_id !== turn) continue;

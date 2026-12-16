@@ -59,7 +59,13 @@ struct Questions: View {
         .animation(.easeOut(duration: 0.15), value: at)
     }
 
-    private var picks: [String] { typed[question.id]?.isEmpty == false ? [] : answers[question.id] ?? [] }
+    /// A single answer is a pick or the user's own words; a multi-select keeps its picks beside the words.
+    private var picks: [String] {
+        if question.multiple != true, typed[question.id]?.isEmpty == false { return [] }
+        return answers[question.id] ?? []
+    }
+
+    private var optionValues: Set<String> { Set((question.options ?? []).map(\.selectionValue)) }
 
     private var showsNext: Bool {
         deferred || question.multiple == true || (question.options ?? []).isEmpty || typed[question.id]?.isEmpty == false
@@ -71,7 +77,8 @@ struct Questions: View {
             get: { typed[question.id] ?? "" },
             set: { value in
                 typed[question.id] = value
-                answers[question.id] = value.isEmpty ? [] : [value]
+                let kept = question.multiple == true ? (answers[question.id] ?? []).filter(optionValues.contains) : []
+                answers[question.id] = kept + (value.isEmpty ? [] : [value])
             })
         Group {
             if question.isSecret == true {
@@ -86,13 +93,13 @@ struct Questions: View {
     }
 
     private func pick(_ label: String) {
-        typed[question.id] = nil
         var chosen = answers[question.id] ?? []
         if question.multiple == true {
             if let i = chosen.firstIndex(of: label) { chosen.remove(at: i) } else { chosen.append(label) }
             answers[question.id] = chosen
             return
         }
+        typed[question.id] = nil
         answers[question.id] = [label]
         guard !deferred else { return }
         // A moment to see the tick before it goes.

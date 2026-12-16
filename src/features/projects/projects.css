@@ -11,6 +11,9 @@
   gap: 12px;
   background: var(--surface);
 }
+:root[data-glass-chat] .project-empty {
+  background: color-mix(in srgb, var(--surface) var(--glass-chat), transparent);
+}
 .project-empty > svg {
   color: var(--accent);
 }

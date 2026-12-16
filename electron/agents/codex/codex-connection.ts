@@ -56,6 +56,8 @@ class CodexConnection {
   readonly pastTurns = new Set<string>();
   /** Watch state for "Flag what I'd miss", made the first time a turn asks. */
   watch?: CodexWatch;
+  /** What it last named its thread for VS Code and the Codex app. */
+  threadName?: string;
   private release!: () => void;
   /** Fails `ready`; nothing once it is. */
   private unready!: (error: Error) => void;

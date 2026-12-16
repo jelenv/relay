@@ -342,7 +342,7 @@ const ComposerBody = memo(function ComposerBody({
       ) : (
         commands.menu
       )}
-      <ComposerAlerts errors={[commands.error, accounts.error]} />
+      <ComposerAlerts errors={[commands.error, accounts.error]} colabModel={to === "opencode" ? runs.choiceFor("opencode")?.model : undefined} />
       <div className="thread-context-controls">
         <ComposerSlot name="context" />
       </div>

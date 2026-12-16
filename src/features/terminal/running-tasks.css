@@ -35,6 +35,35 @@
 .running-tasks.collapsed:focus-within {
   background: color-mix(in srgb, var(--inbox) 90%, transparent);
 }
+.running-tasks.morphing {
+  transition: none;
+}
+.running-card-body {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-height: 0;
+  width: 266px;
+  align-self: flex-end;
+}
+.running-stripe-wrap {
+  display: flex;
+  flex: none;
+  align-self: flex-end;
+}
+.running-morph-overlay {
+  position: absolute;
+  pointer-events: none;
+}
+.running-morph-body {
+  top: 6px;
+  right: 6px;
+  width: 266px;
+}
+.running-morph-stripe {
+  top: 0;
+  right: 0;
+}
 .running-stripe {
   display: flex;
   flex-direction: column;

@@ -8,6 +8,7 @@ import {
   Settings2,
 } from "lucide-react";
 import { ClockifyTimer } from "../../features/plugins/ClockifyTimer";
+import { ColabActivityButton } from "../../features/colab-gpu/ColabActivityButton";
 import { DeviceIcon } from "../../features/handoff/DeviceIcon";
 import { usePairedComputers } from "../../features/handoff/usePairedComputers";
 import {
@@ -301,6 +302,10 @@ export function ActivityBar(props: BarProps) {
       {fit.more.length > 0 && (
         <BarMore items={fit.more.map((name) => entries[name])} />
       )}
+      <ColabActivityButton
+        side={bottom ? "top" : "right"}
+        iconSize={bottom ? 16 : 19}
+      />
       <span className="activity-bar-line" aria-hidden="true" />
       <BarButton {...entries.settings} />
     </nav>

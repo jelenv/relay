@@ -356,6 +356,7 @@ class RemoteClient(
         wireEvents.reset()
         // Streams belong to the socket they opened on.
         tunnel.reset("Relay moved to another route.")
+        listener.onPower(link.frame.power)
         val fresh = link.frame.hosts?.filter(::validHost)
         val t = target
         if (link.frame.t == "paired" && t is RemoteStart.Pair) {
@@ -440,6 +441,7 @@ class RemoteClient(
     private fun receive(frame: ServerFrame) {
         when (frame.t) {
             "tick" -> {
+                listener.onPower(frame.power)
                 val t = target
                 val h = host
                 if (frame.hosts == null || t !is RemoteStart.Saved || h == null) return

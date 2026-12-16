@@ -15,7 +15,12 @@ export type RunningSince = (
   pids: number[],
 ) => Promise<Map<number, string | undefined>>;
 
-type Entry = { pid: number; sessionId: string; procStart?: string };
+type Entry = {
+  pid: number;
+  sessionId: string;
+  procStart?: string;
+  entrypoint?: string;
+};
 
 const spaced = (text: string) => text.trim().replace(/\s+/g, " ");
 
@@ -63,6 +68,9 @@ async function entries(dir: string) {
             ...(typeof entry.procStart === "string"
               ? { procStart: entry.procStart }
               : {}),
+            ...(typeof entry.entrypoint === "string"
+              ? { entrypoint: entry.entrypoint }
+              : {}),
           } satisfies Entry;
         } catch {
           return undefined;
@@ -72,8 +80,7 @@ async function entries(dir: string) {
   return read.filter((entry): entry is Entry => !!entry);
 }
 
-/** Ids of the sessions a running `claude` process lists as its own, across `homes`. */
-export async function claudeOpen(
+async function openEntries(
   homes: string[],
   since: RunningSince = runningSince,
 ) {
@@ -84,13 +91,29 @@ export async function claudeOpen(
   }
   const listed = (await Promise.all([...dirs].map(entries))).flat();
   const running = await since([...new Set(listed.map((e) => e.pid))]);
+  return listed.filter(({ pid, procStart }) => {
+    if (!running.has(pid)) return false;
+    const started = running.get(pid);
+    return !procStart || !started || spaced(procStart) === started;
+  });
+}
+
+/** Ids of the sessions a running `claude` process lists as its own, across `homes`. */
+export async function claudeOpen(
+  homes: string[],
+  since: RunningSince = runningSince,
+) {
+  return new Set((await openEntries(homes, since)).map((e) => e.sessionId));
+}
+
+/** Ids of the sessions currently open in VS Code's Claude Code extension (`claude-vscode`). */
+export async function claudeVsCodeOpen(
+  homes: string[],
+  since: RunningSince = runningSince,
+) {
   return new Set(
-    listed
-      .filter(({ pid, procStart }) => {
-        if (!running.has(pid)) return false;
-        const started = running.get(pid);
-        return !procStart || !started || spaced(procStart) === started;
-      })
+    (await openEntries(homes, since))
+      .filter((e) => e.entrypoint === "claude-vscode")
       .map((e) => e.sessionId),
   );
 }

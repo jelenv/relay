@@ -114,4 +114,29 @@ describe("layouts saved before the panel", () => {
     expect(restored.weights.panel).toBe(2.5);
     expect(restored.open).toEqual({ chat: true, changes: false, panel: true });
   });
+
+  it("ignores a saved Review pane on unsent drafts", async () => {
+    const saved: Record<string, string> = {
+      "relay-thread-panes": JSON.stringify([
+        ["new:project-1", ["chat", "changes", "panel"]],
+        ["real-thread", ["chat", "changes"]],
+      ]),
+    };
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => saved[key] ?? null,
+      setItem: (key: string, value: string) => void (saved[key] = value),
+    });
+    vi.resetModules();
+    const panes = await import("./workspace-panes");
+    expect(panes.restoredLayout("new:project-1").open).toEqual({
+      chat: true,
+      changes: false,
+      panel: true,
+    });
+    expect(panes.restoredLayout("real-thread").open).toEqual({
+      chat: true,
+      changes: true,
+      panel: false,
+    });
+  });
 });

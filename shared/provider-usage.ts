@@ -395,6 +395,21 @@ function matchesToken(text: string, token: string) {
   return new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`).test(text);
 }
 
+/** Antigravity's independent model pools, in display order. */
+export const ANTIGRAVITY_POOLS = [
+  { prefix: "gemini-", name: "Gemini", rank: 0 },
+  { prefix: "3p-", name: "Claude & GPT", rank: 1 },
+] as const;
+
+export const antigravityPoolForWindow = (id?: string) =>
+  ANTIGRAVITY_POOLS.find((pool) => id?.startsWith(pool.prefix));
+
+function antigravityPool(text: string): "gemini-" | "3p-" | null {
+  if (/\b(gemini|orchestrator)\b/.test(text)) return "gemini-";
+  if (/\b(claude|opus|sonnet|haiku|gpt|openai|o[1-9])\b/.test(text)) return "3p-";
+  return null;
+}
+
 function isCursorIncludedModel(model: UsageModel, text: string) {
   // Cursor's Auto runs under id "default" or "auto"; Composer shares the Total-only pool.
   return (
@@ -413,6 +428,13 @@ export function metersForModel<
   const plan = meters.filter((m) => !m.model);
   const text = modelText(model);
   if (!model || !text) return plan;
+
+  if (provider === "antigravity") {
+    const prefix = antigravityPool(text);
+    if (!prefix) return plan;
+    const pool = plan.filter((m) => m.id?.startsWith(prefix));
+    return pool.length ? pool : plan;
+  }
 
   if (provider === "cursor") {
     if (!isCursorIncludedModel(model, text)) return plan;

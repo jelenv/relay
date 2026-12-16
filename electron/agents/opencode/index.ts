@@ -4,6 +4,8 @@ import { acpProfiles } from "../acp/profiles";
 import { runAcp } from "../acp/run";
 import type { AcpAgent } from "../acp/sessions";
 import { AgentError } from "../errors";
+import { isColabOpenCodeModel } from "../../../shared/colab-gpu";
+import { colabGpuRuntime } from "../colab";
 import { openCodeCommand } from "./command";
 import { openCodeClient as client } from "./client";
 import { messagePages } from "./messages";
@@ -95,11 +97,14 @@ async function observe(options: AgentOptions, agent: AcpAgent) {
 async function run(options: AgentOptions) {
   // A reload closes every ACP connection, a starting turn's too.
   while (reloading) await reloading.catch(() => {});
+  const usesColab = isColabOpenCodeModel(options.choice.model);
+  if (usesColab) colabGpuRuntime.beginTurn();
   running++;
   try {
     return await runHere(options);
   } finally {
     running--;
+    if (usesColab) colabGpuRuntime.endTurn();
   }
 }
 

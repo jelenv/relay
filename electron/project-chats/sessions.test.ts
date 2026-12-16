@@ -24,13 +24,22 @@ const runtime = {
   contextReport: vi.fn(async () => null),
 };
 
+const claudeClose = vi.fn(async () => {});
 const claudeContextReport = vi.fn(async () => null);
+
+const claudeRuntime = {
+  closeSession: claudeClose,
+  contextReport: claudeContextReport,
+};
 
 vi.mock("../agents", () => ({
   agentRuntime: (provider: string) =>
-    provider === "codex" ? runtime : { contextReport: claudeContextReport },
-  agentRuntimes: () => [["codex", runtime]],
-  everyAgentRuntime: () => [runtime],
+    provider === "codex" ? runtime : claudeRuntime,
+  agentRuntimes: () => [
+    ["codex", runtime],
+    ["claude", claudeRuntime],
+  ],
+  everyAgentRuntime: () => [runtime, claudeRuntime],
 }));
 
 vi.mock("../agents/claude/project", () => ({
@@ -131,4 +140,26 @@ it("reads a live session's runs over what was kept of them", async () => {
     "completed",
   ]);
   sessions.stopListening();
+});
+
+it("lets go of only the named provider while keeping its subagents and other live providers", async () => {
+  claudeClose.mockClear();
+  claudeContextReport.mockClear();
+  const sessions = new ProviderSessions(dir, () => {});
+  const key = sessions.key("chat");
+  const usage = { usedTokens: 50, maxTokens: 200 };
+  sessions.add(key);
+  live.set(key, [run("done", "completed")]);
+  try {
+    await sessions.letGo("chat", "codex");
+    expect(live.has(key)).toBe(false);
+    expect(claudeClose).not.toHaveBeenCalled();
+    expect((await sessions.subagents("chat")).map((r) => r.id)).toEqual([
+      "done",
+    ]);
+    await sessions.contextReport("chat", "claude", usage);
+    expect(claudeContextReport).toHaveBeenCalledExactlyOnceWith(key, usage);
+  } finally {
+    sessions.stopListening();
+  }
 });

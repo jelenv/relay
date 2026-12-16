@@ -73,4 +73,6 @@ export interface RelayEvents {
   "relay:lsp-inactive-lines": import("./language-servers").LspInactiveLinesEvent;
   /** A language server starts, loads, downloads, stops or fails. */
   "relay:lsp-status": import("./language-servers").LspStatusEvent;
+  /** Managed Google Colab G4 session state changes (boot phases, live, dropped, stopped). */
+  "relay:colab-gpu": import("./colab-gpu").ColabGpuState;
 }

@@ -52,7 +52,7 @@ it("restarts Codex on the same thread and notes it quietly", async () => {
   await settled(chat.id, 2);
   const before = chats.list(projectId)[0];
 
-  await chats.reloadSessions(chat.id);
+  await chats.sessionControls.reload(chat.id);
   const note = (await chats.get(chat.id)).messages.at(-1)!;
   expect(note).toMatchObject({
     role: "assistant",
@@ -82,7 +82,7 @@ it("restarts Codex on the same thread and notes it quietly", async () => {
 
 it("refuses while an answer runs and reports OpenCode’s shared reload scope", async () => {
   const chat = await chats.create(projectId, { kind: "project" });
-  await expect(chats.reloadSessions(chat.id)).rejects.toThrow(
+  await expect(chats.sessionControls.reload(chat.id)).rejects.toThrow(
     "no agent session",
   );
   await chats.send(chat.id, input("@codex Explain the cache guard"));
@@ -96,7 +96,7 @@ it("refuses while an answer runs and reports OpenCode’s shared reload scope", 
     };
   };
   internals.active.claim(chat.id, input("@codex More"));
-  await expect(chats.reloadSessions(chat.id)).rejects.toThrow(
+  await expect(chats.sessionControls.reload(chat.id)).rejects.toThrow(
     "Wait for the current answer",
   );
 
@@ -116,7 +116,7 @@ it("refuses while an answer runs and reports OpenCode’s shared reload scope", 
     .spyOn(agentRuntime("opencode"), "reloadSession")
     .mockResolvedValue({ scope: "service" });
   try {
-    await chats.reloadSessions(other.id);
+    await chats.sessionControls.reload(other.id);
     expect(reload).toHaveBeenCalledTimes(1);
     expect((await chats.get(other.id)).messages.at(-1)?.reload).toEqual({
       scope: "service",

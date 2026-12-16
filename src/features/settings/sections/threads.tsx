@@ -10,7 +10,16 @@ import {
   useAutoCompactSaved,
 } from "../../agents/auto-compact";
 import { setTipsShown, useTipsShown } from "../../tips/tip-memory";
-import { Switch } from "../../../ui/SettingsCard";
+import { Segmented, Switch } from "../../../ui/SettingsCard";
+import {
+  setVsCodeCodexChats,
+  useVsCodeCodexChats,
+  type ChatWay,
+} from "../../continue-session/chat-way";
+import {
+  setCodexVsCodeLink,
+  useCodexVsCodeLink,
+} from "../../continue-session/OpenInVsCode";
 import { ErrorBox } from "../../../ui/ui";
 import { AutoSettleSelect, WorktreeCleanupSelect } from "../AutoSettleSettings";
 import { RenderModeSetting } from "../RenderModeSetting";
@@ -23,8 +32,11 @@ import { useSavedSetting } from "../useSavedSetting";
  */
 export function useThreadEntries(): SettingEntry[] {
   const tipsShown = useTipsShown();
+  const vsCodeCodexChats = useVsCodeCodexChats();
+  const codexLink = useCodexVsCodeLink();
   return [
     ...whileAgentsWork(tipsShown),
+    ...chatsFromOtherApps(vsCodeCodexChats, codexLink),
     {
       id: "render-mode",
       category: "threads",
@@ -80,6 +92,54 @@ export function useThreadEntries(): SettingEntry[] {
       keywords:
         "worktree cleanup clean remove delete disk space settled branch folder prune",
       render: () => <WorktreeCleanupSelect />,
+    },
+  ];
+}
+
+/** How `/resume` carries on chats started in another app. */
+function chatsFromOtherApps(
+  vsCodeCodexChats: ChatWay,
+  codexLink: boolean,
+): SettingEntry[] {
+  return [
+    {
+      id: "vscode-codex-chats",
+      category: "threads",
+      section: "Chats from other apps",
+      title: "VS Code chats",
+      description:
+        vsCodeCodexChats === "copy"
+          ? "/resume continues a copy named after the thread; the chat in VS Code stays as it was."
+          : "/resume writes to the VS Code chat itself (Codex or Claude), so both show the same conversation. Codex holds a chat until VS Code reloads; Claude tabs stay in memory until closed or reloaded.",
+      keywords:
+        "vscode vs code codex claude chat resume copy original fork continue import mirror sync same conversation",
+      render: () => (
+        <Segmented<ChatWay>
+          value={vsCodeCodexChats}
+          options={[
+            ["original", "Continue the original"],
+            ["copy", "Continue a copy"],
+          ]}
+          onChange={setVsCodeCodexChats}
+        />
+      ),
+    },
+    {
+      id: "codex-vscode-link",
+      category: "threads",
+      section: "Chats from other apps",
+      title: "Open Relay threads in VS Code",
+      description:
+        "Every Codex and Claude thread shows Continue in VS Code above its composer. Relay lets go of the thread first so VS Code can carry on the conversation.",
+      keywords:
+        "vscode vs code codex claude open thread chat link button continue editor extension",
+      render: () => (
+        <Switch
+          label="Open Relay threads in VS Code"
+          checked={codexLink}
+          onChange={setCodexVsCodeLink}
+        />
+      ),
     },
   ];
 }

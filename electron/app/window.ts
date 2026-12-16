@@ -17,7 +17,7 @@ import {
   type SavedMainWindow,
   type ThreadWindow,
 } from "../../shared/thread-windows";
-import { frostHere } from "../platform/frost";
+import { frostHere, windowsFrostMaterial } from "../platform/frost";
 import { badgeDot } from "./badge-dot";
 import { isRelayPage, loadPage } from "./page";
 import { ThreadWindows } from "./thread-windows";
@@ -407,7 +407,7 @@ export class AppWindow {
             // in the header; Windows' own overlay only sits flush to the top.
             {
               titleBarStyle: "hidden" as const,
-              ...(frosted && { backgroundMaterial: "acrylic" as const }),
+              ...(frosted && { backgroundMaterial: windowsFrostMaterial }),
             }
           : {
               titleBarStyle: "hidden" as const,

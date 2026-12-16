@@ -1106,6 +1106,18 @@
   color: var(--accent);
   opacity: 1;
 }
+/* The branch and the VS Code chat a thread carries on share its second line. */
+.sb-thread-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+.sb-vscode-mark {
+  flex: none;
+}
 .sb-ref-separator {
   flex: none;
   opacity: 0.7;

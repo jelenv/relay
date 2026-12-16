@@ -16,6 +16,8 @@ export type MessageNote = {
   title?: string;
   /** The worktree's branch landed; its note leads with the merged check. */
   landed?: true;
+  /** Something to do about it, after the text. */
+  action?: ReactNode;
 };
 
 /**
@@ -47,6 +49,12 @@ export const MessageNotes = memo(function MessageNotes({
               {note.landed && <Check size={12} />}
               {note.text}
             </span>
+            {note.action && (
+              <>
+                <span aria-hidden> · </span>
+                {note.action}
+              </>
+            )}
           </Fragment>
         ))}
       </span>
@@ -76,7 +84,15 @@ export function notesUnderMessage(
 ): MessageNote[] {
   const notes = [
     ...(m.id === chat.fromTerminal?.through
-      ? [{ key: "terminal-origin", ...terminalOriginNote(chat.fromTerminal) }]
+      ? [
+          {
+            key: "terminal-origin",
+            ...terminalOriginNote(chat, chat.fromTerminal),
+          },
+        ]
+      : []),
+    ...(m.writtenIn === "vscode" && m.role === "assistant"
+      ? [{ key: "written-in", text: "Asked and answered in VS Code" }]
       : []),
     ...(m.id === renamedAfter && chat.worktree
       ? [renamedNote(chat.worktree)]

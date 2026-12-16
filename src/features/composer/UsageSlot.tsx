@@ -1,8 +1,10 @@
 import type { ReactNode } from "react";
+import { isColabOpenCodeModel } from "../../../shared/colab-gpu";
 import type { ThreadCost } from "../../../shared/thread-cost";
 import { accountUsageName } from "../accounts/AccountSwitch";
 import type { ThreadAccounts } from "../accounts/useThreadAccounts";
 import { usageShownFor } from "../agents/provider-usage";
+import { ColabComposerPill } from "../colab-gpu/ColabComposer";
 import { ThreadCostButton } from "./ThreadCost";
 import { activeUsageModel, UsageRing } from "./UsageRing";
 import type { AgentRuns } from "./useAgentRuns";
@@ -32,10 +34,14 @@ export function usageControl({
   cost?: ThreadCost;
 }): ReactNode {
   const limits = usageShownFor(provider, computer);
-  if (!limits && !cost) return null;
+  const colabModelId =
+    provider === "opencode" ? runs.choiceFor("opencode")?.model : undefined;
+  const showColab = isColabOpenCodeModel(colabModelId);
+  if (!limits && !cost && !showColab) return null;
   const model = limits ? activeUsageModel(provider, runs, catalogs) : undefined;
   return (
     <>
+      {showColab && <ColabComposerPill modelId={colabModelId} />}
       {limits && (
         <UsageRing
           provider={provider}

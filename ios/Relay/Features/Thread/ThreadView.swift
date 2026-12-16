@@ -157,7 +157,8 @@ struct ThreadView: View {
         // the thread, not hung off the dock: iOS 26 takes no touches outside the bar's own frame.
         .overlay(alignment: .bottomTrailing) {
             UsageBubble(
-                provider: settings.wrappedValue?.provider, context: context,
+                provider: settings.wrappedValue?.provider,
+                model: settings.wrappedValue?.choice.model, context: context,
                 cost: thread.flatMap { $0.cost ?? threadCost($0.messages) },
                 compact: { try await connection.compact(chatId, rootId: rootId) }
             )

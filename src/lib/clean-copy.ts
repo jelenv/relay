@@ -103,7 +103,10 @@ export function cleanHtml(range: Range) {
   holder.append(withFormattingAround(copied, range));
   for (const element of holder.querySelectorAll(`[${SKIP}]`)) element.remove();
   clean(holder);
-  return holder.innerHTML;
+  // Only wrappers are left when all it held was pictures and diagrams that
+  // mean nothing elsewhere; a rich editor would paste them as nothing at all.
+  const empty = !holder.textContent?.trim() && !holder.querySelector("img");
+  return empty ? "" : holder.innerHTML;
 }
 
 /**

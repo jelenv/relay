@@ -379,9 +379,10 @@ it("shows the checkout's branch once it arrives, though the branch picker skips 
   expect(document.body.textContent).not.toContain("sample-branch");
   await act(async () => {
     tree({ branch: "sample-branch", changes: [] });
-    await new Promise((resolve) => setTimeout(resolve, 0));
   });
-  expect(document.body.textContent).toContain("sample-branch");
+  await vi.waitFor(() =>
+    expect(document.body.textContent).toContain("sample-branch"),
+  );
 });
 
 it("shows notes kept and dropped mid-answer, though the notes chip skips streamed pieces", async () => {

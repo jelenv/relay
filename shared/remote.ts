@@ -340,6 +340,12 @@ export type ClientFrame =
   | { t: "got"; s: number }
   /** The phone went to the background or came back; from `backgroundBridge`. */
   | { t: "background"; on: boolean };
+/** The computer's battery; none from a computer without one, or from older desktops. */
+export interface ComputerPower {
+  onBattery: boolean;
+  percent: number;
+}
+
 export type ServerFrame =
   /** `bridge` is the desktop's `remoteBridgeVersion`; desktops before `to` send none. */
   | {
@@ -350,15 +356,22 @@ export type ServerFrame =
       bridge?: number;
       /** Where the desktop listens now; desktops before local network access send none. */
       hosts?: string[];
+      power?: ComputerPower;
     }
-  | { t: "ready"; name: string; bridge?: number; hosts?: string[] }
+  | {
+      t: "ready";
+      name: string;
+      bridge?: number;
+      hosts?: string[];
+      power?: ComputerPower;
+    }
   | { t: "denied"; reason: string }
   | { t: "result"; id: number; ok: true; value: unknown }
   | { t: "result"; id: number; ok: false; error: string }
   /** `s` numbers a streaming frame the client acknowledges with `got`. */
   | { t: "event"; event: WireEvent; s?: number }
   /** Keepalive and current routes: a phone that stops hearing these treats the link as dead. */
-  | { t: "tick"; hosts?: string[] };
+  | { t: "tick"; hosts?: string[]; power?: ComputerPower };
 
 /** The unencrypted opening, one each way; see shared/remote-crypto. */
 export interface HelloFrame {

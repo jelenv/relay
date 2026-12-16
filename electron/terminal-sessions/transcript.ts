@@ -38,7 +38,7 @@ export class Transcript {
     private session: string,
   ) {}
 
-  prompt(text: string, at: number) {
+  prompt(text: string, at: number, turn?: string) {
     this.close();
     this.messages.push({
       id: randomUUID(),
@@ -48,6 +48,7 @@ export class Transcript {
       created: this.after(at),
       provider: this.provider,
       version: 1,
+      ...(turn ? { agentTurn: turn } : {}),
     });
   }
 
@@ -72,7 +73,11 @@ export class Transcript {
     const trace = answer.trace ?? [];
     const index = trace.findIndex((e) => e.id === activity.id);
     const before = index >= 0 ? trace.slice(0, index) : trace;
-    const entry = { kind: "activity" as const, id: activity.id, activity: writtenInAnswer(activity, before) };
+    const entry = {
+      kind: "activity" as const,
+      id: activity.id,
+      activity: writtenInAnswer(activity, before),
+    };
     if (index >= 0) answer.trace![index] = entry;
     else this.trace(entry);
   }
@@ -94,7 +99,9 @@ export class Transcript {
 
   /** The session can be cut here to hold the conversation up to the current answer. */
   canCut(at: string) {
-    if (this.answer) this.point = at;
+    if (!this.answer) return;
+    this.point = at;
+    this.answer.agentTurn = at;
   }
 
   /** The current answer's turn finished; the session may be cut after it. */

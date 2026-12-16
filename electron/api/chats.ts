@@ -168,7 +168,7 @@ export function chatHandlers(ctx: ApiContext) {
         projectChats.compact(id, parentId, instructions || undefined),
     ),
     reloadProjectChatSession: takes([idSchema], (id) =>
-      projectChats.reloadSessions(id),
+      projectChats.sessionControls.reload(id),
     ),
     rerunWorktreeSetup: takes([idSchema, idSchema], (id, messageId) =>
       projectChats.rerunWorktreeSetup(id, messageId),

@@ -1,6 +1,7 @@
 import {
   useEffect,
   useLayoutEffect,
+  useRef,
   useState,
   type ReactNode,
   type Ref,
@@ -78,75 +79,87 @@ function usePaneMarks(card: HTMLElement | null, docked: boolean) {
   }, [card]);
 }
 
+const MORPH_MS = 300;
 const EASE = "cubic-bezier(0.32, 0.72, 0, 1)";
 const FROST = "color-mix(in srgb, var(--inbox) 55%, transparent)";
-/** The stripe's size when last seen, for a card shrinking to it. */
-let stripe = { width: 32, height: 40 };
+const STRIPE_BORDER = "color-mix(in srgb, var(--text) 10%, transparent)";
 
-/** Clips the card's box to the stripe in its top right corner. */
-const toStripe = (card: DOMRect) =>
-  `inset(0 0 ${card.height - stripe.height}px ${card.width - stripe.width}px round ${stripe.width / 2}px)`;
+type MorphWay = "open" | "close" | null;
 
 /**
- * Runs `change` as a morph between the stripe and the card, on the element
- * itself: a View Transition animates snapshots, which can't blur what's
- * behind them, so the frosted stripe went opaque for the length of one.
+ * Morphs the card's actual box (`width`, `height`, `border-radius`, background
+ * and border colour) while crossfading the outgoing and incoming layers. Keeping
+ * real box bounds preserves all four rounded borders and lets the thread's
+ * `--thread-side-room` padding transition in exact lockstep from frame 0.
  */
-function morph(
+function runBoxMorph(
   el: HTMLElement | null,
   way: "open" | "close",
-  change: () => void,
+  start: () => void,
+  finish: () => void,
+  isCurrent: () => boolean,
 ) {
-  if (!el || matchMedia("(prefers-reduced-motion: reduce)").matches)
-    return change();
-  for (const a of el.getAnimations({ subtree: true })) a.finish();
-  const fade = (opacity: number[], duration: number, delay = 0) =>
-    [...el.children].map((c) =>
-      c.animate(
-        { opacity },
-        { duration, delay, fill: "both", easing: "ease-out" },
-      ),
-    );
-  // Mid-morph the card wears the stripe's glass, so the frost never drops
-  // out; inline, since React rewrites the class as the shape changes.
-  el.style.backdropFilter = "blur(10px) saturate(1.5)";
-  const settle = () => el.style.removeProperty("backdrop-filter");
-  if (way === "open") {
-    const from = el.getBoundingClientRect();
-    stripe = { width: from.width, height: from.height };
-    flushSync(change);
-    const card = el.getBoundingClientRect();
-    fade([0, 1], 180, 80);
-    el.animate(
-      [
-        { clipPath: toStripe(card), backgroundColor: FROST },
-        { clipPath: "inset(0 round 14px)" },
-      ],
-      { duration: 360, easing: EASE },
-    ).finished.then(settle, settle);
+  if (!el || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    start();
+    finish();
     return;
   }
-  const card = el.getBoundingClientRect();
-  const faded = fade([1, 0], 120);
-  const shrink = el.animate(
-    [
-      { clipPath: "inset(0 round 14px)" },
-      { clipPath: toStripe(card), backgroundColor: FROST },
-    ],
-    { duration: 300, easing: EASE, fill: "forwards" },
+  for (const a of el.getAnimations({ subtree: true })) a.cancel();
+  const from = el.getBoundingClientRect();
+  flushSync(start);
+  const to = el.getBoundingClientRect();
+  if (from.width <= 0 || from.height <= 0 || to.width <= 0 || to.height <= 0) {
+    finish();
+    return;
+  }
+
+  // Mid-morph the card wears the stripe's glass so the frost crossfades smoothly.
+  el.style.backdropFilter = "blur(10px) saturate(1.5)";
+  const openFrame = {
+    width: `${way === "open" ? to.width : from.width}px`,
+    height: `${way === "open" ? to.height : from.height}px`,
+    borderRadius: "14px",
+    backgroundColor: "var(--inbox)",
+    borderColor: "var(--border)",
+  };
+  const closedFrame = {
+    width: `${way === "open" ? from.width : to.width}px`,
+    height: `${way === "open" ? from.height : to.height}px`,
+    borderRadius: "16px",
+    backgroundColor: FROST,
+    borderColor: STRIPE_BORDER,
+  };
+
+  const outgoing = el.querySelector<HTMLElement>("[data-morph-out]");
+  const incoming = el.querySelector<HTMLElement>("[data-morph-in]");
+  const outAnim = outgoing?.animate(
+    { opacity: [1, 0] },
+    { duration: 85, easing: "ease-out", fill: "forwards" },
   );
-  shrink.finished.then(() => {
-    flushSync(change);
-    shrink.cancel();
-    for (const f of faded) f.cancel();
-    fade([0, 1], 140);
-    settle();
-  }, settle);
+  const inAnim = incoming?.animate(
+    { opacity: [0, 1] },
+    { duration: 185, delay: 95, easing: "ease-out", fill: "both" },
+  );
+  const boxAnim = el.animate(
+    way === "open" ? [closedFrame, openFrame] : [openFrame, closedFrame],
+    { duration: MORPH_MS, easing: EASE },
+  );
+
+  const settle = () => {
+    if (!isCurrent()) return;
+    outAnim?.cancel();
+    inAnim?.cancel();
+    el.style.removeProperty("backdrop-filter");
+    finish();
+  };
+  boxAnim.finished.then(settle, settle);
 }
 
 /** Whether the card is folded into its stripe, and how it opens and folds. */
 function useCardFold(card: HTMLElement | null) {
   const [folded, setFolded] = useStoredFlag("relay-tasks-collapsed");
+  const [morphing, setMorphing] = useState<MorphWay>(null);
+  const morphSeq = useRef(0);
   const roomy = useRoomBeside(card);
   // Without room it stays folded, and opens only until it's closed or the
   // room comes back; the choice saved for a roomy pane stays as it was.
@@ -156,11 +169,22 @@ function useCardFold(card: HTMLElement | null) {
   // Open beside the thread, not over it: the thread makes room.
   const docked = roomy && !collapsed;
   usePaneMarks(card, docked);
-  const toggle = () =>
-    morph(card, collapsed ? "open" : "close", () =>
-      roomy ? setFolded(!folded) : setPeeking(!peeking),
+  const toggle = () => {
+    const way: "open" | "close" = collapsed ? "open" : "close";
+    const id = ++morphSeq.current;
+    runBoxMorph(
+      card,
+      way,
+      () => {
+        setMorphing(way);
+        if (roomy) setFolded(!folded);
+        else setPeeking(!peeking);
+      },
+      () => setMorphing(null),
+      () => morphSeq.current === id,
     );
-  return { collapsed, docked, toggle };
+  };
+  return { collapsed, docked, morphing, toggle };
 }
 
 /** The project's running tasks, polled; only an open card in front asks what each costs. */
@@ -229,19 +253,7 @@ function RunningSection({
  * The computer the project's threads run on, with its load, and the shell
  * processes Claude and Codex left running in the project, from any conversation.
  */
-export function RunningTasks({
-  project,
-  computer,
-  inWorktree = false,
-  whereSlot,
-  chats,
-  handoff,
-  changes,
-  checklist,
-  threadId,
-  onOpenChanges,
-  onOpenChat,
-}: {
+type RunningTasksProps = {
   project: Project;
   /** The other computer the thread runs on; none for this one. */
   computer?: CardComputer;
@@ -260,45 +272,88 @@ export function RunningTasks({
   threadId?: string;
   onOpenChanges: () => void;
   onOpenChat: (chat: ChatSummary) => void;
+};
+
+/** The open card's sections, top to bottom. */
+function CardSections({
+  project,
+  computer,
+  whereSlot,
+  chats,
+  handoff,
+  changes,
+  checklist,
+  threadId,
+  onOpenChanges,
+  onOpenChat,
+  tasks,
+  onFold,
+}: RunningTasksProps & {
+  tasks: ReturnType<typeof useProjectTasks>;
+  onFold: () => void;
 }) {
+  return (
+    <>
+      <ComputerSection
+        computer={computer}
+        actions={handoff?.("running-card-button")}
+        onFold={onFold}
+      />
+      <section className="running-where" ref={whereSlot} />
+      {changes && <ChangesSection changes={changes} onOpen={onOpenChanges} />}
+      {checklist && <ProgressSection key={threadId} steps={checklist} />}
+      {!!tasks.list.length && (
+        <RunningSection
+          project={project}
+          tasks={tasks}
+          chats={chats}
+          onOpenChat={onOpenChat}
+        />
+      )}
+    </>
+  );
+}
+
+export function RunningTasks(props: RunningTasksProps) {
+  const { project, computer, inWorktree = false, checklist } = props;
   const [card, setCard] = useState<HTMLElement | null>(null);
-  const { collapsed, docked, toggle } = useCardFold(card);
+  const { collapsed, docked, morphing, toggle } = useCardFold(card);
   const tasks = useProjectTasks(project, collapsed);
+  const showStripe = collapsed || morphing === "open";
+  const showBody = !collapsed || morphing === "close";
   return (
     <aside
       ref={setCard}
-      className={`running-tasks${collapsed ? " collapsed" : ""}${docked ? " docked" : ""}`}
+      className={`running-tasks${collapsed ? " collapsed" : ""}${docked ? " docked" : ""}${morphing ? " morphing" : ""}`}
       aria-label="Running processes"
     >
-      {collapsed ? (
-        <RunningStripe
-          computer={computer}
-          inWorktree={inWorktree}
-          checklist={checklist}
-          running={tasks.list.length}
-          onOpen={toggle}
-        />
-      ) : (
-        <>
-          <ComputerSection
+      {showStripe && (
+        <div
+          className={
+            morphing === "open"
+              ? "running-morph-overlay running-morph-stripe"
+              : "running-stripe-wrap"
+          }
+          data-morph-out={morphing === "open" ? "" : undefined}
+          data-morph-in={morphing === "close" ? "" : undefined}
+        >
+          <RunningStripe
             computer={computer}
-            actions={handoff?.("running-card-button")}
-            onFold={toggle}
+            inWorktree={inWorktree}
+            checklist={checklist}
+            running={tasks.list.length}
+            onOpen={toggle}
           />
-          <section className="running-where" ref={whereSlot} />
-          {changes && (
-            <ChangesSection changes={changes} onOpen={onOpenChanges} />
-          )}
-          {checklist && <ProgressSection key={threadId} steps={checklist} />}
-          {!!tasks.list.length && (
-            <RunningSection
-              project={project}
-              tasks={tasks}
-              chats={chats}
-              onOpenChat={onOpenChat}
-            />
-          )}
-        </>
+        </div>
+      )}
+      {showBody && (
+        <div
+          className={`running-card-body${morphing === "close" ? " running-morph-overlay running-morph-body" : ""}`}
+          data-morph-out={morphing === "close" ? "" : undefined}
+          data-morph-in={morphing === "open" ? "" : undefined}
+        >
+          <CardSections {...props} tasks={tasks} onFold={toggle} />
+        </div>
       )}
     </aside>
   );

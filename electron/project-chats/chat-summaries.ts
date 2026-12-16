@@ -59,12 +59,15 @@ export function chatSummary({
   carriedIds,
   notes,
   setup,
+  vsCodeSince,
   // Worked out below; a stale copy on the thread itself doesn't count.
   queueMark: _staleMark,
   notesMark: _staleNotesMark,
   setupMark: _staleSetupMark,
   peerMark: _stalePeerMark,
   model: _staleModel,
+  hasCodexSession: _staleHasCodex,
+  hasClaudeSession: _staleHasClaude,
   asking,
   startingAgent,
   ...summary
@@ -98,6 +101,8 @@ export function chatSummary({
     ...(setup ? { setupMark: `${setup.state}:${setup.at}` } : {}),
     ...(peerMessages?.length ? { peerMark: peerMessages.at(-1)!.id } : {}),
     ...(open ? { asking: true as const } : {}),
+    ...(sessions?.codex?.thread ? { hasCodexSession: true as const } : {}),
+    ...(sessions?.claude?.thread ? { hasClaudeSession: true as const } : {}),
     ...reviewSummary(reviews),
     empty: !messages.length && !scheduled?.length,
   };

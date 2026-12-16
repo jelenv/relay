@@ -149,7 +149,7 @@ export async function runCodex(options: AgentOptions): Promise<string> {
           { threadId, target: job.target, delivery: "inline" },
           turnStartedSchema,
         );
-        turn.turnId = review.turn.id;
+        options.session?.onPoint?.((turn.turnId = review.turn.id));
         if (options.signal.aborted) abort();
         return result;
       }

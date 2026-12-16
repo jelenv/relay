@@ -208,6 +208,14 @@ export interface ProjectChatApi {
     branch?: string,
     links?: LinkedFolder[],
   ): Promise<ContinuedSession>;
+  /** Opens the thread's Codex conversation in VS Code's Codex panel. */
+  openThreadInVsCode(id: string): Promise<void>;
+  /** Brings in what was written in VS Code on the thread's Codex conversation; how many messages came. */
+  catchUpFromVsCode(id: string): Promise<number>;
+  /** Installs Relay's tiny VS Code helper if needed and reloads this thread's VS Code window. */
+  reloadVsCodeForThread(
+    id: string,
+  ): Promise<{ installed: boolean; lockReleased: boolean }>;
   /** Names the thread again from the whole conversation; replaces a name you typed too. */
   regenerateProjectChatTitle(id: string): Promise<ChatSummary>;
   projectCommands(

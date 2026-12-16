@@ -2,6 +2,7 @@ package dev.relay.android.remote.client
 
 import dev.relay.android.remote.PairingLink
 import dev.relay.android.remote.RouteKind
+import dev.relay.android.remote.model.ComputerPower
 import dev.relay.android.remote.model.RemoteCredentials
 import dev.relay.android.remote.model.RemoteEvent
 
@@ -51,6 +52,8 @@ interface RemoteClientListener {
     fun onPaired(credentials: RemoteCredentials) {}
     /** The desktop named new addresses, or the route order changed; keep these instead. */
     fun onCredentials(credentials: RemoteCredentials) {}
+    /** The computer's battery, on signing in and with every tick; null without one. */
+    fun onPower(power: ComputerPower?) {}
 }
 
 open class RemoteCallException(message: String) : Exception(message)

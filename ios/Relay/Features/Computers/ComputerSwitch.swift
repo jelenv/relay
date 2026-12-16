@@ -9,6 +9,8 @@ struct ComputerLines {
     let version: String?
     let reached: [String: Int64]
     let now: Int64
+    /// The active computer's battery, when `batteryShown`.
+    var battery: ComputerPower? = nil
 
     /// Where the phone reaches it, to tell apart pairings that share a name.
     static func address(_ c: RemoteCredentials) -> String {
@@ -22,7 +24,9 @@ struct ComputerLines {
     func status(_ c: RemoteCredentials) -> String {
         guard c.key == active else { return lastReached(c) }
         switch status.state {
-        case .online: return version.map { "Connected · Relay \($0)" } ?? "Connected"
+        case .online:
+            return (["Connected", version.map { "Relay \($0)" }, battery.map { "On battery, \($0.label)" }] as [String?])
+                .compactMap { $0 }.joined(separator: " · ")
         case .connecting: return "Connecting…"
         case .denied: return "Turned this phone away"
         case .offline: return "Can't reach it right now · \(lastReached(c))"
@@ -64,7 +68,8 @@ struct ComputerSheet: View {
             TimelineView(.periodic(from: .now, by: 30)) { _ in
                 let lines = ComputerLines(
                     computers: connection.computers, active: connection.active, status: connection.status,
-                    version: connection.overview?.version, reached: connection.reached, now: nowMs())
+                    version: connection.overview?.version, reached: connection.reached, now: nowMs(),
+                    battery: batteryShown(connection.status, connection.power))
                 List {
                     Section {
                         ForEach(connection.computers, id: \.key) { computer in

@@ -287,6 +287,7 @@ public actor RemoteClient {
         wireEvents.reset()
         // Streams belong to the socket they opened on.
         tunnel.reset("Relay moved to another route.")
+        sink.yield(.power(link.frame.power))
         let fresh = link.frame.hosts?.filter(validHost)
         switch target {
         case .pair(let pairing, _, _) where link.frame.t == "paired":
@@ -379,6 +380,7 @@ public actor RemoteClient {
     func receive(_ frame: ServerFrame) {
         switch frame.t {
         case "tick":
+            sink.yield(.power(frame.power))
             guard let fresh = frame.hosts, case .saved(var c) = target, let host else { return }
             // A network can change without dropping the listener or Tailscale; keep the next connect's routes current.
             let hosts = Routes.learn(fresh.filter(validHost), via: host)

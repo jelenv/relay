@@ -57,7 +57,10 @@ export async function discoverSessionFolders(
         }),
       );
       for (const origin of origins)
-        if ((origin?.app || origin?.terminal) && !folders.has(origin.cwd))
+        if (
+          (origin?.app || origin?.terminal || origin?.vscode) &&
+          !folders.has(origin.cwd)
+        )
           folders.set(origin.cwd, "");
     }
   }

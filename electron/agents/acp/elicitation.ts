@@ -30,8 +30,54 @@ export type QuestionRow = (
 const MAX_QUESTIONS = 30;
 const MAX_KEY = 200;
 
-/** OpenCode lets a choice take the user's own words through a `<key>_custom` text field beside it. */
-const customKey = (key: string) => `${key}_custom`;
+/**
+ * A choice takes the user's own words through a free-form text field beside
+ * it, named by the agent's convention: OpenCode's `<key>_custom`, Antigravity's
+ * `<key>_other`.
+ */
+const DEFAULT_OWN_WORDS_SUFFIX = "_custom";
+const NUMBERED_QUESTION = /^q(\d+)$/;
+
+function customKeyFor(
+  key: string,
+  properties: Record<string, AcpFormField>,
+  suffix: string,
+): string | undefined {
+  const field = properties[key];
+  const isChoice =
+    (field?.type === "string" && !!choicesOf(field)) ||
+    (field?.type === "array" && !!choicesOf(field.items));
+  const candidate = `${key}${suffix}`;
+  const companion = properties[candidate];
+  const isText = companion?.type === "string" && !choicesOf(companion);
+  return isChoice && isText ? candidate : undefined;
+}
+
+/**
+ * Antigravity's `q1`..`qN` keys in number order (they come as `q1`, `q10`,
+ * `q2`); any other key keeps its place.
+ */
+function inQuestionOrder(keys: string[]) {
+  const number = (key: string) => Number(NUMBERED_QUESTION.exec(key)?.[1]);
+  const numbered = keys
+    .filter((key) => NUMBERED_QUESTION.test(key))
+    .sort((a, b) => number(a) - number(b));
+  return keys.map((key) =>
+    NUMBERED_QUESTION.test(key) ? numbered.shift()! : key,
+  );
+}
+
+/**
+ * The card's options when it also takes the user's own words. It can't tell
+ * typed text from an option's value, so a typed "1" would pick option "1";
+ * keyed by label, typing a label means picking it anyway. Options sharing a
+ * label keep their values.
+ */
+function cardOptions(options: Option[]): Option[] {
+  const labels = new Set(options.map((o) => o.label));
+  if (labels.size < options.length) return options;
+  return options.map((o) => ({ ...o, value: o.label }));
+}
 
 function choicesOf(field: Partial<AcpFormField> | null | undefined) {
   const titled = field?.oneOf ?? field?.anyOf;
@@ -63,15 +109,19 @@ function choiceQuestion(
   custom: string | undefined,
   multiple: boolean,
 ): FormQuestion {
+  const shown = custom ? cardOptions(options) : options;
+  const valueOf = new Map(shown.map((o, i) => [o.value, options[i]!.value]));
   return {
     question: {
       ...question,
       ...(multiple ? { multiple } : {}),
       allowCustomAnswer: !!custom,
-      options,
+      options: shown,
     },
     fill: (answers) => {
-      const { picked, written } = split(answers, options);
+      const answered = split(answers, shown);
+      const picked = answered.picked.map((label) => valueOf.get(label));
+      const { written } = answered;
       const fields: [string, unknown][] = [];
       if (picked.length) fields.push([key, multiple ? picked : picked[0]]);
       // A single answer is a pick or the user's own words, never both.
@@ -157,19 +207,28 @@ function fieldQuestion(
 /** The questions an agent's form asks, or undefined for a form the question card can't show. */
 export function formQuestions(
   request: AcpElicitation,
+  ownWordsSuffix = DEFAULT_OWN_WORDS_SUFFIX,
 ): FormQuestion[] | undefined {
   const properties = request.requestedSchema?.properties;
   if (request.mode !== "form" || !properties) return;
-  const folded = (key: string) =>
-    key.endsWith("_custom") && key.slice(0, -"_custom".length) in properties;
-  const keys = Object.keys(properties).filter((key) => !folded(key));
+  const propertyKeys = Object.keys(properties);
+  const customByKey = new Map<string, string>();
+  const folded = new Set<string>();
+  for (const key of propertyKeys) {
+    const custom = customKeyFor(key, properties, ownWordsSuffix);
+    if (custom) {
+      customByKey.set(key, custom);
+      folded.add(custom);
+    }
+  }
+  const keys = inQuestionOrder(propertyKeys.filter((key) => !folded.has(key)));
   if (!keys.length || keys.length > MAX_QUESTIONS) return;
   if (keys.some((key) => key.length > MAX_KEY)) return;
   const questions = keys.map((key) =>
     fieldQuestion(
       key,
       properties[key]!,
-      customKey(key) in properties ? customKey(key) : undefined,
+      customByKey.get(key),
       request.message ?? "",
     ),
   );
@@ -197,9 +256,10 @@ export async function answerElicitation(
   raw: unknown,
   signal: AbortSignal,
   row: QuestionRow,
+  ownWordsSuffix?: string,
 ) {
   const request = elicitationRequestSchema.parse(raw);
-  const questions = formQuestions(request);
+  const questions = formQuestions(request, ownWordsSuffix);
   const ask = options.job.kind === "helper" ? undefined : options.onRequest;
   if (!questions || !ask || signal.aborted) return cancelledElicitation;
 

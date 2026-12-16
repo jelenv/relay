@@ -45,6 +45,26 @@ data class ProviderUsage(
     val credits: UsageCredits? = null,
 )
 
+private val geminiModel = Regex("""\b(gemini|orchestrator)\b""")
+private val thirdPartyModel = Regex("""\b(claude|opus|sonnet|haiku|gpt|openai|o[1-9])\b""")
+
+/**
+ * The plan windows that cap [model] (its id and listed name). Antigravity's
+ * Gemini and Claude & GPT pools run out on their own, so a thread on one
+ * isn't held to the other (shared/provider-usage.ts metersForModel).
+ */
+fun planWindowsFor(provider: String, windows: List<UsageWindow>, model: String?): List<UsageWindow> {
+    val plan = windows.filter { it.model == null }
+    val text = model?.lowercase()?.takeIf { it.isNotBlank() }
+    if (provider != "antigravity" || text == null) return plan
+    val prefix = when {
+        geminiModel.containsMatchIn(text) -> "gemini-"
+        thirdPartyModel.containsMatchIn(text) -> "3p-"
+        else -> return plan
+    }
+    return plan.filter { it.id?.startsWith(prefix) == true }.ifEmpty { plan }
+}
+
 /** What asking an agent's limits last came to on one computer: the limits, and whether the last ask failed. */
 data class UsageReading(val usage: ProviderUsage? = null, val failed: Boolean = false) {
     val unavailable: Boolean get() = failed && usage?.windows.isNullOrEmpty()

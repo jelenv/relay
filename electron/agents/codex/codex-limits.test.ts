@@ -33,3 +33,15 @@ it.each([
     expect(codexRequestFailure(error)).toBe(error);
   },
 );
+
+it("says where a thread is held when another program writes to it", () => {
+  const held = new CodexRequestError(
+    -32600,
+    "thread 01a21950-3146-7713-9497-0b58062171a6 already has an active writer",
+    undefined,
+    "thread/resume",
+  );
+  expect(String(codexRequestFailure(held))).toContain(
+    "VS Code or the Codex app has this thread open",
+  );
+});

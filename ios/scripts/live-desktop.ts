@@ -43,6 +43,8 @@ const scrollStress = process.argv.includes("--scroll-stress");
 // A thread made from the phone takes a while to load and to take its first message.
 const slowNew = process.argv.includes("--slow-new");
 // --steer-hold <ms>: how long a steer typed into a running answer waits, to be taken back.
+// --battery <percent>: says it runs on its battery at that level, instead of this computer's own.
+const batteryAt = process.argv.indexOf("--battery");
 const holdAt = process.argv.indexOf("--steer-hold");
 const steerHold = holdAt > 0 ? Number(process.argv[holdAt + 1]) : 3000;
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -859,6 +861,12 @@ const remote = new PhoneRemote(
   async () => (lan ? { status: "stopped", addresses: [] } : { status: "connected", addresses: ["127.0.0.1"] }),
   lan ? undefined : () => [],
 );
+if (batteryAt > 0) {
+  const percent = Number(process.argv[batteryAt + 1]);
+  const { BatteryWatch } = await import(join(root, "electron/platform/battery.ts"));
+  (remote as any).battery = new BatteryWatch(async () => ({ onBattery: true, percent }));
+  (remote as any).battery.current();
+}
 
 const stopped = new Set<string>();
 

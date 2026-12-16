@@ -38,13 +38,18 @@ export async function recordUsage(
   if (!path) return null;
   const all = await load();
   const before = all[key] ?? [];
-  const find = (kind: "session" | "weekly") =>
-    usage.windows.find((w) => w.kind === kind)?.usedPercent ?? null;
+  // Sum across independent plan pools so activity in any pool is learned.
+  const sumKind = (kind: "session" | "weekly") => {
+    const matching = usage.windows.filter((w) => !w.model && w.kind === kind);
+    return matching.length
+      ? matching.reduce((total, w) => total + w.usedPercent, 0)
+      : null;
+  };
   const samples = usage.windows.length
     ? addSample(before, {
         at: Date.now(),
-        session: find("session"),
-        weekly: find("weekly"),
+        session: sumKind("session"),
+        weekly: sumKind("weekly"),
       })
     : before;
   if (samples !== before) {

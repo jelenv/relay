@@ -23,6 +23,12 @@ import { turnOptions, type TurnOptions } from "./turn-options";
 import { TurnSnapshot } from "./turn-snapshot";
 import type { Fork, TurnRunnerHost, TurnState } from "./turn-state";
 import { errorMessage } from "../../shared/error-message";
+import { sharedWithVsCode } from "../../shared/terminal-sessions";
+import {
+  archiveCodexThread,
+  queueCodexArchive,
+  relaysCodexThread,
+} from "./codex-archive";
 
 export type { TurnRunnerHost } from "./turn-state";
 
@@ -282,6 +288,7 @@ export class TurnRunner {
     answer,
     provider,
     point,
+    points,
   }: TurnState) {
     const done = answer.message;
     if (turn.kind === "compact") {
@@ -301,6 +308,8 @@ export class TurnRunner {
     const { thread } = agentSession(chat, provider, input.parentId);
     if (done.status === "complete" && point && thread)
       done.forkPoint = { thread, at: point };
+    if (point) done.agentTurn = point;
+    if (points && points.length > 1) done.agentTurns = points;
   }
 
   private async fail(
@@ -312,6 +321,8 @@ export class TurnRunner {
     const failed = answer.message;
     const stopped = abort.signal.aborted;
     failed.status = stopped ? "cancelled" : "failed";
+    if (t.point) failed.agentTurn = t.point;
+    if (t.points && t.points.length > 1) failed.agentTurns = t.points;
     if (stopped) delete failed.error;
     else await this.explainFailure(t, e);
     if (failed.status === "failed" && failed.compactedCold)
@@ -382,6 +393,8 @@ export class TurnRunner {
         sessionFor(chat, provider, replyTo).through = ended.id;
       if (turn.kind === "reply") turn.briefed?.();
     }
+    // Codex accepted the turn on the main conversation, so VS Code no longer holds the lock.
+    if (provider === "codex" && !replyTo && t.point) delete chat.vsCodeHeld;
     const carryOn = this.carryOnFolder(t);
     if (carryOn) queueCarryOn(chat, input, provider, carryOn);
     // A stopped answer ended when it was stopped, not when its agent let go.
@@ -397,8 +410,47 @@ export class TurnRunner {
     await this.core.storage.save(chat, { holdSummary: true });
     // The agents the turn ran outlive the session that followed them.
     void this.core.sessions.keepSubagents(chat.id);
+    // Codex lets one program at a time write to a thread: let VS Code have it,
+    // or Codex's archive, which the run brought it out of.
+    const archivedAgain = backToCodexArchive(t);
+    if (writesVsCodeChat(t) || archivedAgain)
+      await agentRuntime(provider)
+        .closeSession(t.sessionKey)
+        .catch(() => {});
+    if (archivedAgain) this.rearchive(chat.id);
     if (t.limit) this.host.limited(chat.id, ended.id, t.limit);
     if (ended.status === "complete" && rules.titles && !replyTo && t.first)
       this.titles.generate(chat, input.choice, ended);
   }
+
+  private rearchive(id: string) {
+    void queueCodexArchive(id, async () => {
+      await this.core.active.finished(id);
+      if (this.core.active.has(id) || this.core.active.hasSide(id)) return;
+      const chat = await this.core.storage.load(id).catch(() => undefined);
+      if (chat?.archivedAt) await archiveCodexThread(chat, true);
+    }).catch((e) => console.warn("Could not rearchive a Codex thread:", e));
+  }
+}
+
+/** A Codex turn on the main conversation of an archived thread, which Codex keeps archived with it. */
+function backToCodexArchive({ chat, provider, replyTo }: TurnState) {
+  const ownConversation = !!relaysCodexThread(chat);
+  return (
+    provider === "codex" && !replyTo && !!chat.archivedAt && ownConversation
+  );
+}
+
+/**
+ * A main-conversation turn on a thread shared with VS Code (Codex or Claude,
+ * resumed as original or handed over), which VS Code may write to next.
+ * Closing the agent session frees Codex's lock and keeps Claude from holding
+ * a stale in-memory transcript.
+ */
+function writesVsCodeChat({ chat, provider, replyTo }: TurnState) {
+  return (
+    !replyTo &&
+    (provider === "codex" || provider === "claude") &&
+    sharedWithVsCode(chat)
+  );
 }

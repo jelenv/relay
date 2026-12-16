@@ -34,4 +34,6 @@ export interface ChatCore {
   watchSpend?: WatchSpendLog;
   /** The composer's guesses at the next message and how they fared; absent in tests. */
   predictions?: PredictionLog;
+  /** Brings in turns written in VS Code on a shared Codex thread; caller holds `control(id)`. */
+  catchUpVsCode?: (id: string) => Promise<number>;
 }

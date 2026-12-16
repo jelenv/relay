@@ -9,9 +9,9 @@ import { usagePage } from "../../accounts/usage-page";
 import {
   isLow,
   roomiest,
+  tankTitle,
   tankWords,
   windowName,
-  windowTitle,
   type RoomAccount,
   type RoomTank,
 } from "./room";
@@ -45,13 +45,13 @@ export function RoomLeft({ room }: { room: Room }) {
         }}
       >
         {room.accounts.map((a) => (
-          <Tanks key={`${a.provider}:${a.id}`} account={a} lit={a === best} />
+          <Tanks key={a.key} account={a} lit={a === best} />
         ))}
       </div>
       {saving.length > 0 && (
         <div className="us-room-saved">
           {saving.map((a) => (
-            <SavedRow key={`${a.provider}:${a.id}`} account={a} room={room} />
+            <SavedRow key={a.key} account={a} room={room} />
           ))}
         </div>
       )}
@@ -63,7 +63,7 @@ export function RoomLeft({ room }: { room: Room }) {
 function Tanks({ account: a, lit }: { account: RoomAccount; lit: boolean }) {
   const [hover, setHover] = useState<RoomTank | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const words = hover && tankWords(hover, Date.now());
+  const words = hover && tankWords(hover, Date.now(), a.pool);
   return (
     <div className="us-room-account" onMouseLeave={() => setHover(null)}>
       <div className="us-room-tanks">
@@ -72,7 +72,7 @@ function Tanks({ account: a, lit }: { account: RoomAccount; lit: boolean }) {
             key={t.window.id ?? t.window.kind}
             className={lit ? "us-room-tank on" : "us-room-tank"}
             role="img"
-            aria-label={`${a.name}, ${t.window.label ?? windowTitle(t.window.periodMs)}: ${t.meter.leftPercent}% left`}
+            aria-label={`${a.name}, ${tankTitle(t, a.pool)}: ${t.meter.leftPercent}% left`}
             onMouseEnter={() => setHover(t)}
           >
             <span

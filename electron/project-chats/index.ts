@@ -50,7 +50,7 @@ import { ChatQueue, holdQueueBack } from "./queue";
 import { LimitResumes } from "./limit-resume";
 import { IdleCompactions } from "./idle-compact";
 import { ChatSchedule } from "./schedule";
-import { reloadSessions } from "./session-reload";
+import { sessionControls } from "./session-controls";
 import { ProviderSessions } from "./sessions";
 import { ChatStorage } from "./storage";
 import { asksYou, chatSummary } from "./chat-summaries";
@@ -780,9 +780,9 @@ export class ProjectChats {
     return this.compactions.request(id, parentId, instructions);
   }
 
-  /** Restarts the thread's agent on its conversation, to load what changed on disk since. */
-  reloadSessions(id: string) {
-    return reloadSessions(this.core, id);
+  /** What a thread's controls do to its agent sessions. */
+  get sessionControls() {
+    return sessionControls(this.core, this.terminal);
   }
 
   /**

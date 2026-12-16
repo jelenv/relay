@@ -1,10 +1,11 @@
-// Claude Code and Codex sessions started in a terminal or their apps, in a project's folder,
-// for a thread to continue. Only listed when asked; nothing is imported until
-// one is picked.
+// Claude Code and Codex sessions started in a terminal, their apps or their
+// editor extensions, in a project's folder, for a thread to continue. Only
+// listed when asked; nothing is imported until one is picked.
 import { readdir, realpath, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import {
   LIVE_WINDOW,
+  sessionOrigin,
   type TerminalAgent,
   type TerminalSession,
   type TerminalSessionPick,
@@ -14,10 +15,20 @@ import {
   claudeOrigin,
   claudeSlug,
   claudeSummary,
+  claudeTurns,
+  exposeClaudeSessionToVsCode,
+  type ClaudeTurn,
 } from "./claude";
 import { ClaudeAppTitles } from "./claude-app";
-import { claudeOpen } from "./claude-open";
-import { codexHistory, codexNames, codexOrigin, codexSummary } from "./codex";
+import { claudeOpen, claudeVsCodeOpen } from "./claude-open";
+import {
+  codexHistory,
+  codexNames,
+  codexOrigin,
+  codexSummary,
+  codexTurns,
+  type CodexTurn,
+} from "./codex";
 import { storedCodexHistory, storedCodexSessions } from "./codex-store";
 import { FileCache, head } from "./scan";
 import { discoverSessionFolders } from "./discovery";
@@ -51,7 +62,8 @@ type File = {
 };
 
 type Origin =
-  { id: string; cwd: string; terminal: boolean; app?: true } | undefined;
+  | { id: string; cwd: string; terminal: boolean; app?: true; vscode?: true }
+  | undefined;
 type SessionFilter = { provider: TerminalAgent; session?: string };
 
 const real = (path: string) => realpath(path).catch(() => undefined);
@@ -103,6 +115,11 @@ export class TerminalSessions {
   private origins = new FileCache<Origin>();
   private summaries = new FileCache<{ title: string; turns: number }>();
   private names = new FileCache<Map<string, string>>();
+  private codexFiles = new Map<string, string>();
+  private claudeFiles = new Map<string, string>();
+  private turns = new FileCache<CodexTurn[]>();
+  private claudeTurnCache = new FileCache<ClaudeTurn[]>();
+  private resolvedCwds = new Map<string, Promise<string | undefined>>();
 
   constructor(
     /** Each agent's usual home first, then its accounts' own folders. */
@@ -110,6 +127,7 @@ export class TerminalSessions {
     private now = () => Date.now(),
     private open = claudeOpen,
     private appTitles = new ClaudeAppTitles(),
+    private vsCodeOpen = claudeVsCodeOpen,
   ) {}
 
   /** The project's terminal sessions, newest first. */
@@ -142,7 +160,7 @@ export class TerminalSessions {
               turns,
               account: file.account,
               live: live(file, origin.id),
-              ...(origin.app ? { app: true as const } : {}),
+              ...sessionOrigin(origin),
               path: file.path,
             } satisfies FoundSession;
           }),
@@ -165,6 +183,87 @@ export class TerminalSessions {
     return discoverSessionFolders(await this.homes(), provider);
   }
 
+  /**
+   * A Codex thread's file, by its id: cached path first, then among the last
+   * month's sessions, then all of them, where an older chat carried on lives.
+   */
+  private async codexThreadStat(id: string) {
+    const cached = this.codexFiles.get(id);
+    if (cached) {
+      const s = await stat(cached).catch(() => undefined);
+      if (s?.isFile()) return { path: cached, mtime: s.mtimeMs, size: s.size };
+      this.codexFiles.delete(id);
+    }
+    const only = { provider: "codex" as const, session: id };
+    const [recent] = await this.files(new Set(), only);
+    const found = recent ?? (await this.files(new Set(), only, true))[0];
+    if (!found) return undefined;
+    this.codexFiles.set(id, found.path);
+    return { path: found.path, mtime: found.mtime, size: found.size };
+  }
+
+  /** A Codex thread's file path, by its id. */
+  async codexThreadFile(id: string) {
+    return (await this.codexThreadStat(id))?.path;
+  }
+
+  /** Configured home folders for `provider` (default plus extra accounts). */
+  async providerHomes(provider: TerminalAgent): Promise<string[]> {
+    const homes = (await this.homes()).filter((h) => h.provider === provider);
+    return [...new Set(homes.map((h) => h.home))];
+  }
+
+  codexHomes() {
+    return this.providerHomes("codex");
+  }
+
+  /** Whether VS Code's Claude Code extension currently has a live tab on `id`. */
+  async isClaudeOpenInVsCode(id: string): Promise<boolean> {
+    const open = await this.vsCodeOpen(
+      await this.providerHomes("claude"),
+    ).catch(() => new Set<string>());
+    return open.has(id);
+  }
+
+  /** Finished turns in a Codex rollout, cached by `(mtime, size)`. */
+  async codexThreadTurns(id: string) {
+    const file = await this.codexThreadStat(id);
+    return file
+      ? this.turns.get(file.path, (p) => codexTurns(p, id), file)
+      : [];
+  }
+
+  private async claudeSessionStat(root: string, id: string) {
+    const cached = this.claudeFiles.get(id);
+    if (cached) {
+      const s = await stat(cached).catch(() => undefined);
+      if (s?.isFile()) return { path: cached, mtime: s.mtimeMs, size: s.size };
+      this.claudeFiles.delete(id);
+    }
+    const [found] = await this.files(await projectRoots(root), {
+      provider: "claude",
+      session: id,
+    });
+    if (!found) return undefined;
+    this.claudeFiles.set(id, found.path);
+    return { path: found.path, mtime: found.mtime, size: found.size };
+  }
+
+  /** Finished turns in a Claude JSONL, cached by `(mtime, size)`. */
+  async claudeSessionTurns(root: string, id: string) {
+    const file = await this.claudeSessionStat(root, id);
+    return file
+      ? this.claudeTurnCache.get(file.path, (p) => claudeTurns(p, id), file)
+      : [];
+  }
+
+  /** Patches a Relay-started Claude session's JSONL so VS Code can open it. */
+  async exposeClaudeToVsCode(root: string, id: string, title?: string) {
+    const file = await this.claudeSessionStat(root, id);
+    if (!file) return false;
+    return exposeClaudeSessionToVsCode(file.path, id, title);
+  }
+
   /** A listed session found again by its id, as it stands now; never by a path from the page. */
   async find(root: string, pick: TerminalSessionPick) {
     const roots = await projectRoots(root);
@@ -182,7 +281,7 @@ export class TerminalSessions {
       path: found.file.path,
       updated: found.file.mtime,
       live: live(found.file, found.origin.id),
-      ...(found.origin.app ? { app: true as const } : {}),
+      ...sessionOrigin(found.origin),
       title:
         (await this.appNames([found])).get(found.origin.id) ||
         (await this.summary(found.file, found.origin.id)).title,
@@ -244,11 +343,9 @@ export class TerminalSessions {
   private async live(found: { file: File }[]) {
     const now = this.now();
     const claude = found.some(({ file }) => file.provider === "claude")
-      ? await this.open(
-          (await this.homes()).flatMap((h) =>
-            h.provider === "claude" ? [h.home] : [],
-          ),
-        ).catch(() => new Set<string>())
+      ? await this.open(await this.providerHomes("claude")).catch(
+          () => new Set<string>(),
+        )
       : new Set<string>();
     return (file: File, id: string) =>
       (file.provider === "claude" && claude.has(id)) ||
@@ -281,12 +378,27 @@ export class TerminalSessions {
       );
       for (const { file, origin } of checked)
         if (
-          (origin?.terminal || origin?.app) &&
-          sessionFolderMatches(roots, origin.cwd)
+          (origin?.terminal || origin?.app || origin?.vscode) &&
+          (await this.folderMatches(roots, origin.cwd))
         )
           out.push({ file, origin });
     }
     return out.slice(0, most);
+  }
+
+  /**
+   * Matches a session's folder directly, or via its realpath when the session
+   * was opened through a symlink (such as `/tmp` on macOS).
+   */
+  private async folderMatches(roots: Set<string>, cwd: string) {
+    if (sessionFolderMatches(roots, cwd)) return true;
+    let pending = this.resolvedCwds.get(cwd);
+    if (!pending) {
+      pending = real(cwd);
+      this.resolvedCwds.set(cwd, pending);
+    }
+    const resolved = await pending;
+    return !!resolved && sessionFolderMatches(roots, resolved);
   }
 
   private async origin(file: File): Promise<Origin> {

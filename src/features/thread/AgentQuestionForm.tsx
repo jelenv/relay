@@ -3,6 +3,21 @@ import { Check, ChevronDown, ChevronRight } from "lucide-react";
 import type { AgentQuestion, AgentResponse } from "../../../shared/agent-modes";
 import { isTypingTarget, popupOpen } from "../../lib/shortcuts";
 
+const isOption = (question: AgentQuestion, answer: string) =>
+  question.options?.some((o) => (o.value ?? o.label) === answer) ?? false;
+
+/** The answers once the own-words box reads `text`: a multi-select keeps its picks beside it. */
+function withOwnWords(
+  answers: Record<string, string[]>,
+  question: AgentQuestion,
+  text: string,
+) {
+  const picks = question.multiple
+    ? (answers[question.id] ?? []).filter((a) => isOption(question, a))
+    : [];
+  return { ...answers, [question.id]: [...picks, text] };
+}
+
 export function AgentQuestionForm({
   questions,
   busy,
@@ -139,17 +154,13 @@ export function AgentQuestionForm({
                   : "Your answer…"
               }
               value={(answers[question.id] ?? [])
-                .filter(
-                  (a) =>
-                    !question.options?.some((o) => (o.value ?? o.label) === a),
-                )
+                .filter((a) => !isOption(question, a))
                 .join(", ")}
               onChange={(event) => {
                 clearTimeout(timer.current);
-                setAnswers((old) => ({
-                  ...old,
-                  [question.id]: [event.target.value],
-                }));
+                setAnswers((old) =>
+                  withOwnWords(old, question, event.target.value),
+                );
               }}
             />
           )}

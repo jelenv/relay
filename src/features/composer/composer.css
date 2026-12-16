@@ -110,6 +110,27 @@
   gap: 6px;
   padding: 0 6px 10px;
 }
+/* Continue in VS Code keeps to the right, apart from the thread's chips. */
+.thread-context-controls .thread-vscode-link {
+  margin-left: auto;
+}
+.thread-context-controls .thread-vscode-link ~ .composer-branch-trigger {
+  margin-left: 0;
+}
+.thread-context-controls .thread-vscode-link .text-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  border-radius: 6px;
+  padding: 4px 8px;
+  color: var(--muted);
+}
+.thread-context-controls .thread-vscode-link .text-button:hover {
+  background: var(--hover);
+  color: var(--text);
+  text-decoration: none;
+}
 .thread-context-controls button {
   font-size: 11px;
   background: transparent;

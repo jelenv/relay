@@ -22,16 +22,18 @@ extension View {
 
     /// The plan's limits as rings in the toolbar, opening the usage page.
     func usageToolbar(
-        provider: String?, context: ContextUsage? = nil, cost: ThreadCost? = nil,
+        provider: String?, model: String? = nil, context: ContextUsage? = nil, cost: ThreadCost? = nil,
         compact: (() async throws -> Void)? = nil
     ) -> some View {
-        modifier(UsageToolbar(provider: provider, context: context, cost: cost, compact: compact))
+        modifier(UsageToolbar(provider: provider, model: model, context: context, cost: cost, compact: compact))
     }
 }
 
 /// The rings in a glass bubble of their own, for a thread, whose bar wants the room for its title.
 struct UsageBubble: View {
     let provider: String?
+    /// The picked model's id, scoping the rings to the pool it draws on.
+    let model: String?
     let context: ContextUsage?
     let cost: ThreadCost?
     let compact: (() async throws -> Void)?
@@ -40,7 +42,7 @@ struct UsageBubble: View {
     var body: some View {
         if let provider, reportsUsage(provider) {
             Button { open = true } label: {
-                UsageRings(provider: provider)
+                UsageRings(provider: provider, model: model)
                     .frame(width: 44, height: 44)
                     .contentShape(.circle)
             }
@@ -59,6 +61,7 @@ struct UsageBubble: View {
 
 private struct UsageToolbar: ViewModifier {
     let provider: String?
+    let model: String?
     let context: ContextUsage?
     let cost: ThreadCost?
     let compact: (() async throws -> Void)?
@@ -70,7 +73,7 @@ private struct UsageToolbar: ViewModifier {
             .toolbar {
                 if let provider, reportsUsage(provider) {
                     ToolbarItem(placement: .primaryAction) {
-                        Button { open = true } label: { UsageRings(provider: provider) }
+                        Button { open = true } label: { UsageRings(provider: provider, model: model) }
                     }
                     // The sheet grows out of the button's glass and shrinks back into it.
                     .matchedTransitionSource(id: "usage", in: transition)
@@ -105,15 +108,16 @@ private struct PollsUsage: ViewModifier {
 }
 
 /// The plan's first two limits as rings, the session outside and the week inside,
-/// each arc what's left; bare rings until the first answer. Nothing for an agent
+/// each arc what's left, for the pool `model` draws on; bare rings until the first answer. Nothing for an agent
 /// without plan limits.
 struct UsageRings: View {
     let provider: String
+    let model: String?
     @Environment(Connection.self) private var connection
     @Environment(\.colors) private var colors
 
     var body: some View {
-        let meters = ringMeters(connection.usage[provider], now: nowMs())
+        let meters = ringMeters(connection.usage[provider], model: model, now: nowMs())
         ZStack {
             ForEach(0..<max(1, meters.count), id: \.self) { i in
                 let inset = CGFloat(i) * 4

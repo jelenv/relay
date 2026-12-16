@@ -13,6 +13,8 @@ data class ServerFrame(
     val name: String? = null,
     val bridge: Int? = null,
     val hosts: List<String>? = null,
+    /** On "paired", "ready" and "tick"; none from a computer without a battery, or an older one. */
+    val power: ComputerPower? = null,
     val reason: String? = null,
     val id: Long? = null,
     val ok: Boolean? = null,
@@ -22,6 +24,9 @@ data class ServerFrame(
     val event: JsonElement? = null,
     val s: Long? = null,
 )
+
+/** The computer's battery (shared/remote.ts ComputerPower). */
+@Serializable data class ComputerPower(val onBattery: Boolean, val percent: Double)
 
 /** A thread list change patched onto the last list (`chatsPatch`). */
 @Serializable data class ChatsPatch(val set: List<RemoteChatSummary> = emptyList(), val remove: List<String> = emptyList())

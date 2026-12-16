@@ -38,6 +38,7 @@ import {
   isSdk,
   versionLine,
 } from "./agent-status";
+import { ColabGpuCard } from "../colab-gpu/ColabGpuCard";
 
 /** The picked agent beside the list: its version, accounts, new threads and program. */
 export function AgentDetail({
@@ -341,6 +342,7 @@ function OpenCodeProviders({ onConnect }: { onConnect: () => void }) {
           </button>
         </SettingsRow>
       </SettingsCard>
+      <ColabGpuCard />
     </>
   );
 }

@@ -3,6 +3,7 @@ package dev.relay.android.features.home
 import dev.relay.android.remote.PairedComputer
 import dev.relay.android.remote.client.LinkState
 import dev.relay.android.remote.client.RemoteStatus
+import dev.relay.android.remote.model.ComputerPower
 import dev.relay.android.remote.model.RemoteProject
 import dev.relay.android.remote.model.RemoteProjectComputer
 import org.junit.Assert.assertEquals
@@ -31,6 +32,16 @@ class ComputerLinesTest {
     fun theActiveOneSaysWhyItIsntConnected() {
         val lines = ComputerLines(listOf(old), "k1", RemoteStatus(LinkState.Offline), null, emptyMap(), now = 0)
         assertEquals("Can't reach it right now · Not reached lately", lines.status(old))
+    }
+
+    @Test
+    fun theBatteryShowsOnlyWhileItRunsAConnectedComputer() {
+        val online = RemoteStatus(LinkState.Online)
+        val draining = ComputerPower(onBattery = true, percent = 61.6)
+        assertNull(batteryShown(online, ComputerPower(onBattery = false, percent = 40.0)))
+        assertNull(batteryShown(RemoteStatus(LinkState.Offline), draining))
+        val lines = ComputerLines(listOf(old), "k1", online, "0.31.1", emptyMap(), now = 0, battery = batteryShown(online, draining))
+        assertEquals("Connected · Relay 0.31.1 · On battery, 62%", lines.status(old))
     }
 }
 

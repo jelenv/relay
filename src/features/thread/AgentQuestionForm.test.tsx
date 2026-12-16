@@ -2,6 +2,7 @@
 import { expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
+import type { AgentQuestion } from "../../../shared/agent-modes";
 import { AgentQuestionForm } from "./AgentQuestionForm";
 
 (
@@ -14,14 +15,14 @@ const question = {
   options: [{ label: "Scores" }, { label: "Agent" }],
 };
 
-function mount({ deferred = true } = {}) {
+function mount({ deferred = true, asked = question as AgentQuestion } = {}) {
   const onRespond = vi.fn(async () => {});
   const host = document.createElement("div");
   document.body.append(host);
   act(() =>
     createRoot(host).render(
       <AgentQuestionForm
-        questions={[question]}
+        questions={[asked]}
         busy={false}
         onRespond={onRespond}
         deferred={deferred}
@@ -65,6 +66,21 @@ it("writing your own answer replaces the picked option", () => {
   expect(onRespond).toHaveBeenCalledWith({
     kind: "question",
     answers: { q: ["Both, honestly"] },
+  });
+});
+
+it("writing your own answer on a multi-select keeps the picked options", () => {
+  const { option, type, send, onRespond } = mount({
+    asked: { ...question, multiple: true },
+  });
+  act(() => option("Scores").click());
+  type("Both");
+  type("Both, honestly");
+  expect(option("Scores").getAttribute("aria-pressed")).toBe("true");
+  send();
+  expect(onRespond).toHaveBeenCalledWith({
+    kind: "question",
+    answers: { q: ["Scores", "Both, honestly"] },
   });
 });
 

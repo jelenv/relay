@@ -3,7 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { writeCodexSession } from "../../tests/fixtures/terminal-sessions";
-import { codexHistory, codexNames, codexOrigin, codexSummary } from "./codex";
+import {
+  codexHistory,
+  codexNames,
+  codexOrigin,
+  codexSummary,
+  codexTurns,
+} from "./codex";
 
 let home: string;
 
@@ -36,8 +42,9 @@ it("tells terminal sessions from Relay's and exec's by their first line", async 
     "id-guardian",
     turns,
     {
-      source: { subagent: "guardian" },
+      source: { subagent: { other: "guardian" } },
       originator: "codex-tui",
+      sessionId: "parent-thread-01",
     },
   );
   const relay = await writeCodexSession(home, "/repo", "id-relay", turns, {
@@ -48,6 +55,29 @@ it("tells terminal sessions from Relay's and exec's by their first line", async 
     source: "exec",
     originator: "codex_exec",
   });
+  const vscode = await writeCodexSession(home, "/repo", "id-vscode", turns, {
+    source: "vscode",
+    originator: "codex_vscode",
+  });
+  // The extension's MCP and subagent helpers say the same originator, but not a chat's source.
+  const vscodeMcp = await writeCodexSession(
+    home,
+    "/repo",
+    "id-vscode-mcp",
+    turns,
+    { source: "mcp", originator: "codex_vscode" },
+  );
+  const vscodeSubagent = await writeCodexSession(
+    home,
+    "/repo",
+    "id-vscode-sub",
+    turns,
+    {
+      source: { subagent: { other: "guardian" } },
+      originator: "codex_vscode",
+      sessionId: "parent-thread-02",
+    },
+  );
   expect(await codexOrigin(cli)).toEqual({
     id: "id-cli",
     cwd: "/repo",
@@ -62,9 +92,20 @@ it("tells terminal sessions from Relay's and exec's by their first line", async 
     terminal: false,
     app: true,
   });
+  expect(await codexOrigin(vscode)).toEqual({
+    id: "id-vscode",
+    cwd: "/repo",
+    terminal: false,
+    vscode: true,
+  });
+  // A helper's session_id names its parent; its own id is the thread.
+  expect((await codexOrigin(subagent))?.id).toBe("id-guardian");
   expect((await codexOrigin(subagent))?.terminal).toBe(false);
+  expect(await codexOrigin(subagent)).not.toHaveProperty("vscode");
   expect((await codexOrigin(relay))?.terminal).toBe(false);
   expect((await codexOrigin(exec))?.terminal).toBe(false);
+  expect(await codexOrigin(vscodeMcp)).not.toHaveProperty("vscode");
+  expect(await codexOrigin(vscodeSubagent)).not.toHaveProperty("vscode");
 });
 
 it("reads a first line longer than the usual head", async () => {
@@ -130,5 +171,85 @@ it("turns a rollout into prompts and answers, cut after the last finished turn",
   expect(cut).toEqual({
     message: messages[3]!.id,
     point: { thread: "id-1", at: "turn-1" },
+  });
+});
+
+it("reads a turn VS Code's older Codex told in events rather than items", async () => {
+  const at = (s: number) =>
+    `2026-11-27T22:39:${String(s).padStart(2, "0")}.000Z`;
+  const event = (s: number, payload: object) => ({
+    timestamp: at(s),
+    type: "event_msg",
+    payload,
+  });
+  const file = join(home, "rollout-legacy.jsonl");
+  const lines = [
+    { timestamp: at(0), type: "session_meta", payload: { id: "legacy-1" } },
+    event(1, { type: "task_started", turn_id: "t1" }),
+    // The instructions Codex adds go to the model, not into the thread.
+    {
+      timestamp: at(2),
+      type: "response_item",
+      payload: { type: "message", role: "user", content: [] },
+    },
+    event(3, { type: "user_message", message: "What next?\n" }),
+    event(4, {
+      type: "agent_message",
+      phase: "commentary",
+      message: "Looking.",
+    }),
+    event(5, {
+      type: "agent_message",
+      phase: "final_answer",
+      message: "Listen to EP44.",
+    }),
+    event(6, { type: "task_complete", turn_id: "t1" }),
+  ];
+  await writeFile(file, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+
+  expect(await codexSummary(file)).toEqual({ first: "What next?", turns: 1 });
+  const { messages, cut } = await codexHistory(file, "legacy-1");
+  expect(messages.map((m) => [m.role, m.body.trim()])).toEqual([
+    ["user", "What next?"],
+    ["assistant", "Listen to EP44."],
+  ]);
+  expect(messages[1]?.trace).toMatchObject([
+    { kind: "commentary", text: "Looking." },
+  ]);
+  expect(cut?.point).toEqual({ thread: "legacy-1", at: "t1" });
+  expect((await codexTurns(file, "legacy-1")).map((t) => t.id)).toEqual(["t1"]);
+});
+
+it("keeps the first prompt and total turn count on a mixed legacy and item rollout", async () => {
+  const at = (s: number) =>
+    `2026-11-27T22:40:${String(s).padStart(2, "0")}.000Z`;
+  const event = (s: number, payload: object) => ({
+    timestamp: at(s),
+    type: "event_msg",
+    payload,
+  });
+  const file = join(home, "rollout-mixed.jsonl");
+  const lines = [
+    { timestamp: at(0), type: "session_meta", payload: { id: "mixed-1" } },
+    event(1, { type: "task_started", turn_id: "t1" }),
+    event(2, { type: "user_message", message: "First in VS Code" }),
+    event(3, { type: "task_complete", turn_id: "t1" }),
+    event(4, { type: "task_started", turn_id: "t2" }),
+    event(5, { type: "user_message", message: "Second in Relay" }),
+    event(6, {
+      type: "item_completed",
+      turn_id: "t2",
+      item: {
+        type: "UserMessage",
+        content: [{ type: "Text", text: "Second in Relay" }],
+      },
+    }),
+    event(7, { type: "task_complete", turn_id: "t2" }),
+  ];
+  await writeFile(file, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+
+  expect(await codexSummary(file)).toEqual({
+    first: "First in VS Code",
+    turns: 2,
   });
 });

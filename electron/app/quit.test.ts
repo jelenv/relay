@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 
 vi.mock("electron", () => ({ app: {}, dialog: { showMessageBox: vi.fn() } }));
 import { app, dialog } from "electron";
-import { Quit } from "./quit";
+import { Quit, registerQuitGuard } from "./quit";
 import { DevBuild } from "./dev-build";
 
 beforeEach(() => {
@@ -197,4 +197,43 @@ it("does not start another restart while cancellation rolls back saved work", as
   resumed();
   await vi.waitFor(() => expect(first).toHaveBeenCalledOnce());
   expect(quit.detaching).toBe(false);
+});
+
+it("runs registered quit guards on user quit and skips them on restart", async () => {
+  const { quit, shutDown } = fixture();
+  let decision: "allow" | "cancel" = "cancel";
+  const guard = vi.fn(async () => decision);
+  const off = registerQuitGuard(guard);
+  vi.mocked(dialog.showMessageBox).mockResolvedValue({
+    response: 0,
+    checkboxChecked: false,
+  });
+
+  try {
+    const cancelled = vi.fn();
+    quit.stop(cancelled);
+    await vi.waitFor(() => expect(cancelled).toHaveBeenCalledOnce());
+    expect(guard).toHaveBeenCalledOnce();
+    expect(shutDown).not.toHaveBeenCalled();
+
+    decision = "allow";
+    quit.stop();
+    await vi.waitFor(() => expect(quit.ready).toBe(true));
+    expect(guard).toHaveBeenCalledTimes(2);
+    expect(shutDown).toHaveBeenCalledOnce();
+  } finally {
+    off();
+  }
+
+  // Separate quit instance: restart (detaching) must bypass user quit guards.
+  const second = fixture();
+  const restartGuard = vi.fn(async () => "cancel" as const);
+  const offRestart = registerQuitGuard(restartGuard);
+  try {
+    second.quit.restart();
+    await vi.waitFor(() => expect(second.quit.ready).toBe(true));
+    expect(restartGuard).not.toHaveBeenCalled();
+  } finally {
+    offRestart();
+  }
 });

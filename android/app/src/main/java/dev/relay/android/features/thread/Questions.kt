@@ -129,9 +129,11 @@ fun ColumnScope.Questions(
         }
     }
     val placeholder = if (options.isNotEmpty()) "Or write your own answer…" else "Your answer…"
+    // A multi-select keeps its picks beside the user's own words; a single answer is one or the other.
     val write: (String) -> Unit = { text ->
         timer?.cancel()
-        answers[question.id] = listOf(text)
+        val picks = if (question.multiple == true) answers[question.id].orEmpty().filter { it in labels } else emptyList()
+        answers[question.id] = picks + text
     }
     if (question.allowCustomAnswer != false) {
         if (question.isSecret == true) SecretField(typed, write, placeholder, !busy, focus)

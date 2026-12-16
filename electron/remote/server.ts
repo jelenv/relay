@@ -24,6 +24,7 @@ import {
   type HelloFrame,
   type RemoteEvent,
   type RemoteMethod,
+  type ComputerPower,
   type ServerFrame,
 } from "../../shared/remote";
 import { inWsl } from "../platform/wsl";
@@ -40,6 +41,8 @@ export interface RemoteServerOptions {
   name: () => string;
   /** Where devices reach this computer now, told to each as it signs in. */
   hosts?: () => string[];
+  /** The battery, told with every tick. */
+  power?: () => ComputerPower | undefined;
   handle: (
     method: RemoteMethod,
     args: unknown[],
@@ -329,6 +332,7 @@ export class RemoteServer {
           name: this.options.name(),
           bridge: remoteBridgeVersion,
           hosts: this.options.hosts?.() ?? [],
+          power: this.options.power?.(),
         });
       } else if (frame.t === "auth") {
         const device = await devices.verify(
@@ -343,6 +347,7 @@ export class RemoteServer {
           name: this.options.name(),
           bridge: remoteBridgeVersion,
           hosts: this.options.hosts?.() ?? [],
+          power: this.options.power?.(),
         });
       } else throw new Error("Pair this phone first.");
       c.bridge = Number(frame.bridge) || 0;
@@ -380,8 +385,7 @@ export class RemoteServer {
       c.background = frame.on === true;
       c.link?.setBackground(c.background);
       // Back, a tick at once tells the phone the link survived its time away.
-      if (!c.background)
-        this.send(c, { t: "tick", hosts: this.options.hosts?.() });
+      if (!c.background) this.send(c, this.tickFrame());
       return;
     }
     if (
@@ -460,10 +464,18 @@ export class RemoteServer {
       c.alive = false;
       c.socket.ping();
       if (c.deviceId) {
-        this.send(c, { t: "tick", hosts: this.options.hosts?.() });
+        this.send(c, this.tickFrame());
         void this.options.devices.seen(c.deviceId);
       }
     }
+  }
+
+  private tickFrame(): ServerFrame {
+    return {
+      t: "tick",
+      hosts: this.options.hosts?.(),
+      power: this.options.power?.(),
+    };
   }
 
   /** The bytes it took on the wire. */

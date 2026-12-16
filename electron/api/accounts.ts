@@ -4,6 +4,7 @@ import {
   accountProviderSchema,
 } from "../../shared/agent-accounts";
 import { idSchema } from "../../shared/validation";
+import { clearProviderUsage } from "../agents/provider-usage";
 import { takes, type ApiContext, type Handlers } from "./context";
 
 /** Agent accounts: Settings' list, and a thread's own pick. */
@@ -11,6 +12,7 @@ export function accountHandlers(ctx: ApiContext) {
   const { agentAccounts: accounts, agentUpdates, projectChats } = ctx;
   // Signing in to Antigravity downloads its CLI when it isn't here yet.
   accounts.onSignedIn((provider) => {
+    clearProviderUsage(provider);
     if (provider === "antigravity")
       void agentUpdates.check(true).catch(() => {});
   });
@@ -31,7 +33,10 @@ export function accountHandlers(ctx: ApiContext) {
     ),
     removeAgentAccount: takes(
       [accountProviderSchema, accountIdSchema],
-      (provider, id) => accounts.remove(provider, id),
+      async (provider, id) => {
+        await accounts.remove(provider, id);
+        clearProviderUsage(provider, id);
+      },
     ),
     useAgentAccount: takes(
       [accountProviderSchema, accountIdSchema],

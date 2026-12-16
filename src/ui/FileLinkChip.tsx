@@ -1,9 +1,10 @@
-import { createContext, useContext } from "react";
+import { createContext, useContext, useMemo, useRef } from "react";
 import {
   chatFileLink,
   linesOf,
   type ProjectFileLink,
 } from "../../shared/project-file-links";
+import { parentSuffixes } from "../lib/file-icons";
 import { revealLabel } from "../lib/mod-key";
 import { PILL_MARK } from "../lib/pill-marks";
 import { FileEntryIcon } from "./FileEntryIcon";
@@ -32,6 +33,26 @@ export function linkedProjectFiles(text: string, root: string): string[] {
       }
   });
   return [...paths];
+}
+
+/**
+ * The suffixes for the files `text` links. Streaming changes the text every
+ * token; the map (and the chips reading it) stays the same until a clash
+ * actually appears.
+ */
+export function useLinkSuffixes(text: string, root: string | undefined) {
+  const last = useRef<ReadonlyMap<string, string>>(new Map());
+  return useMemo(() => {
+    const next = root
+      ? parentSuffixes(linkedProjectFiles(text, root))
+      : new Map<string, string>();
+    if (
+      next.size !== last.current.size ||
+      [...next].some(([path, suffix]) => last.current.get(path) !== suffix)
+    )
+      last.current = next;
+    return last.current;
+  }, [text, root]);
 }
 
 /** Where a chip points on disk; links inside the project are relative to it. */

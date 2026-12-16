@@ -220,7 +220,7 @@ export const agents = {
     compactInstructions: false,
     side: false,
     reload: true,
-    usage: false,
+    usage: true,
     modelGroups: false,
     sdk: true,
     audio: true,

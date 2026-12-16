@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { readTurn } from "./agent-trace";
+import { groupTrace, readTurn } from "./agent-trace";
 import type { AgentTrace, ChatMessage } from "./projects";
 
 const call = (id: string, parentId?: string): AgentTrace => ({
@@ -78,4 +78,30 @@ it("groups a long trace without mutating the message or sharing arrays between r
     ids,
   );
   expect(saved.trace).toHaveLength(2001);
+});
+
+it("drops saved commentary matching an async question group and merges surrounding runs", () => {
+  const saved: ChatMessage = {
+    ...message([
+      { kind: "commentary", id: "note", text: "Checking layout." },
+      call("c1"),
+      {
+        kind: "commentary",
+        id: "call_q",
+        text: "What finish?\n- Matte black\n- Warm white",
+      },
+      call("c2"),
+    ]),
+    questions: [
+      {
+        id: "call_q",
+        questions: [{ id: "0", question: "What finish?" }],
+      },
+    ],
+  };
+  const turn = readTurn(saved);
+  expect(turn.shown.map((entry) => entry.id)).toEqual(["note", "c1", "c2"]);
+  const parts = groupTrace(turn.shown);
+  expect(parts).toHaveLength(2);
+  expect(parts[1]).toMatchObject({ kind: "run", id: "c1" });
 });

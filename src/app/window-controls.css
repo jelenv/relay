@@ -27,6 +27,9 @@
 .window-controls button:hover {
   background: var(--hover);
 }
+:root[data-glass] .window-controls {
+  --hover: color-mix(in srgb, var(--text) 8%, transparent);
+}
 .window-controls .window-close:hover {
   background: #c42b1c;
   color: #ffffff;

@@ -81,6 +81,7 @@ contextBridge.exposeInMainWorld("relay", {
   onLspDiagnostics: on("relay:lsp-diagnostics"),
   onLspInactiveLines: on("relay:lsp-inactive-lines"),
   onLspStatus: on("relay:lsp-status"),
+  onColabGpuState: on("relay:colab-gpu"),
   // Synchronous, once as the page starts: its first frame already uses the
   // file's fonts and theme instead of switching to them a moment later.
   settingsFileAtStart: () => ipcRenderer.sendSync("relay:settings-file-now"),

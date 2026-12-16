@@ -96,8 +96,10 @@ export class CodexTurn {
     /** A thread's goal keeps the run open across the turns Codex starts for it. */
     private readonly holds: boolean,
   ) {
-    this.stream = new CodexAnswerStream(options.onText, (id, text) =>
-      options.onCommentary?.(id, text),
+    this.stream = new CodexAnswerStream(
+      options.onText,
+      (id, text) => options.onCommentary?.(id, text),
+      !!options.onQuestions,
     );
     this.subagents = new CodexSubagents({
       book: sessionKey ? codexSubagentBooks.open(sessionKey) : undefined,
@@ -182,8 +184,13 @@ export class CodexTurn {
       this.spentUntil = codexSpentUntil(n.params.rateLimits) ?? this.spentUntil;
     if (n.method === "thread/tokenUsage/updated")
       this.tokensUsed(n.params.tokenUsage);
-    if (n.method === "thread/name/updated" && n.params.threadName != null)
-      options.onTitle?.(n.params.threadName);
+    if (n.method === "thread/name/updated") {
+      const name = n.params.threadName;
+      if (name != null) this.connection.threadName = name;
+      // Codex echoes the name Relay set for other apps.
+      if (name != null && name !== options.session?.name)
+        options.onTitle?.(name);
+    }
     if (
       n.method === "thread/goal/updated" ||
       n.method === "thread/goal/cleared"

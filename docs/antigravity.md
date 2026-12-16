@@ -61,10 +61,30 @@ and invalidates its model catalog.
 
 ## Quotas
 
-Relay shows no Antigravity usage limits. The only place they're reported is
-Google's internal Cloud Code API, and Google has said calling it from other
-clients can get an account flagged. Antigravity supports ACP for external
-clients, so Relay talks to it only through the CLI.
+Relay reads Antigravity quotas through `agy usage --json` (CLI 1.5.22 and
+newer) instead of calling Google's internal Cloud Code endpoints directly.
+
+Because `agy usage` ignores `GEMINI_HOME` and reads from
+`$HOME/.gemini/antigravity-cli`, Relay gives each account a private usage home
+under Relay's data folder. Each check copies the profile's OAuth token into
+that home with file-based token storage enabled and auto-updates off, runs the
+CLI, and deletes the copy as soon as it finishes. Keeping the usage home
+between checks lets the CLI reuse its installation ID without touching
+`~/.gemini/antigravity-cli`; any copy left behind by a crash is removed at
+startup.
+
+Gemini and Claude/GPT quotas stay separate, with their own percentages and
+reset times. The composer ring tracks the pool for the picked model while its
+popup lists every pool. On the Usage page, "Room left now" gives each pool its
+own column, and account lists mark an account out only when every pool is
+spent.
+
+Only reported five-hour and weekly windows appear. Untouched pools with no
+reset (or a Unix-epoch reset) show as not started rather than guessing a time.
+Readings are cached for five minutes and cleared on sign-in, sign-out, account
+removal, or a CLI update. If the saved login changes mid-read, the stale
+reading is discarded or retried. Usage checks never delete saved Google
+credentials or API keys.
 
 ## Protocol limits and verification
 
@@ -75,6 +95,6 @@ Relay does not pretend those features work through this server.
 
 Fixture integration tests cover account isolation, cancellation, compaction
 transactions, native choice responses, subagent batches and auth recovery.
-`tests/e2e/antigravity.spec.ts` checks the desktop's actual question,
+`tests/e2e/antigravity.spec.ts` checks the desktop's actual question, quota,
 compaction, planning and account flows. Phone model tests cover the shared
 choice IDs and batch restrictions.

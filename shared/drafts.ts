@@ -374,3 +374,17 @@ export interface HeldSend {
 }
 
 export type HeldSendResult = { chatId: string } | { error: string };
+
+export interface SharedDraftsApi {
+  /** Every draft this computer shares with its phones; see shared/drafts. */
+  sharedDrafts(): Promise<SharedDraft[]>;
+  /** This window's edits; each draft as it stands after, null once gone. */
+  writeSharedDrafts(writes: DraftWrite[]): Promise<(SharedDraft | null)[]>;
+  /** Swaps in the version a clash kept, or with `drop` lets it go. */
+  sharedDraftOther(key: string, drop: boolean): Promise<SharedDraft | null>;
+  onSharedDraft(callback: (change: DraftChange) => void): () => void;
+  /** Phones' sends waiting on this page's part of their draft. */
+  waitingDraftSends(): Promise<HeldSend[]>;
+  onDraftSend(callback: (send: HeldSend) => void): () => void;
+  finishDraftSend(id: string, result: HeldSendResult): Promise<void>;
+}

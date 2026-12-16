@@ -18,12 +18,14 @@ import {
   mapCodexUsage,
 } from "../../shared/provider-usage-responses";
 import { readClaudeUsage } from "./claude/project";
+import { readAntigravityUsage } from "./antigravity";
 import { readMuseUsage } from "./muse";
 import { readCursorUsage } from "./cursor/plan-usage";
 import { readOpenCodeUsage } from "./opencode/go-usage";
-import type { UsageProvider } from "../../shared/agents";
+import { reportsUsage, type UsageProvider } from "../../shared/agents";
 import { SYSTEM_ACCOUNT } from "../../shared/agent-accounts";
 import { recordUsage } from "./usage-history";
+import { accountHome } from "./accounts";
 import { profileDir } from "./accounts/profiles";
 import { withTimeout } from "../util/timeout";
 import { asRecord } from "../../shared/records";
@@ -47,6 +49,9 @@ const EMPTY_TTL = 8_000;
 // Without a running session, each Claude reading starts the CLI.
 const CLAUDE_TTL = 150_000;
 const CURSOR_TTL = 120_000;
+// Each Antigravity reading spawns the CLI; cache readings longer than errors.
+const ANTIGRAVITY_TTL = 5 * 60_000;
+const ANTIGRAVITY_EMPTY_TTL = 60_000;
 const REFRESH_SLACK = 5 * 60 * 1000;
 // Claude starts its CLI for a reading, so this leaves it room.
 const LOAD_TIMEOUT = 60_000;
@@ -55,13 +60,38 @@ const LOAD_TIMEOUT = 60_000;
 const cache = new Map<string, { at: number; value: ProviderUsage }>();
 const pending = new Map<string, Promise<ProviderUsage>>();
 
+/** Drops cached limits so a changed sign-in is read fresh and late reads can't land. */
+export function clearProviderUsage(provider: string, account?: string) {
+  if (!reportsUsage(provider)) return;
+  const prefix = `${provider}:`;
+  const keys = account
+    ? [`${prefix}${account}`]
+    : [...new Set([...cache.keys(), ...pending.keys()])].filter((key) =>
+        key.startsWith(prefix),
+      );
+  for (const key of keys) {
+    cache.delete(key);
+    pending.delete(key);
+  }
+}
+
 /** How to read each agent's usage, and how long a reading holds. */
 const readers: Record<
   UsageProvider,
-  { load: (account: string) => Promise<ProviderUsage>; ttl?: number }
+  {
+    load: (account: string) => Promise<ProviderUsage>;
+    ttl?: number;
+    emptyTtl?: number;
+  }
 > = {
   claude: { load: loadClaude, ttl: CLAUDE_TTL },
   codex: { load: loadCodex },
+  antigravity: {
+    load: (account) =>
+      readAntigravityUsage(accountHome("antigravity", account), account),
+    ttl: ANTIGRAVITY_TTL,
+    emptyTtl: ANTIGRAVITY_EMPTY_TTL,
+  },
   // Only one Muse sign-in: its accounts aren't Relay's to switch.
   muse: { load: () => readMuseUsage() },
   // A month-long limit moves slowly, and each reading signs in afresh.
@@ -78,9 +108,10 @@ export function readProviderUsage(
 ): Promise<ProviderUsage> {
   const key = `${provider}:${account}`;
   const hit = cache.get(key);
-  const ttl =
-    readers[provider].ttl ??
-    (hit?.value.windows.length ? SUCCESS_TTL : EMPTY_TTL);
+  const reader = readers[provider];
+  const ttl = hit?.value.windows.length
+    ? (reader.ttl ?? SUCCESS_TTL)
+    : (reader.emptyTtl ?? reader.ttl ?? EMPTY_TTL);
   if (!force && hit && Date.now() - hit.at < ttl) {
     return Promise.resolve(hit.value);
   }
@@ -88,7 +119,7 @@ export function readProviderUsage(
   if (existing) return existing;
   // Later readings join this one, so one that never settles would freeze the ring.
   const task = withTimeout(
-    readers[provider].load(account),
+    reader.load(account),
     LOAD_TIMEOUT,
     `${provider} usage took too long`,
   )
@@ -99,9 +130,11 @@ export function readProviderUsage(
       const checked = providerUsageSchema.safeParse(value);
       if (!checked.success) {
         const fallback = unreadable(provider);
-        cache.set(key, { at: Date.now(), value: fallback });
+        if (pending.get(key) === task)
+          cache.set(key, { at: Date.now(), value: fallback });
         return fallback;
       }
+      if (pending.get(key) !== task) return checked.data;
       const activeHours = await recordUsage(
         checked.data,
         account === SYSTEM_ACCOUNT ? provider : key,
@@ -111,10 +144,13 @@ export function readProviderUsage(
         activeHours,
       });
       const parsed = withHours.success ? withHours.data : checked.data;
-      cache.set(key, { at: Date.now(), value: parsed });
+      if (pending.get(key) === task)
+        cache.set(key, { at: Date.now(), value: parsed });
       return parsed;
     })
-    .finally(() => pending.delete(key));
+    .finally(() => {
+      if (pending.get(key) === task) pending.delete(key);
+    });
   pending.set(key, task);
   return task;
 }
