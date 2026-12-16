@@ -4,6 +4,7 @@ import { sentAgent } from "../../shared/recipient";
 import { noteWorkspaceMove } from "../../shared/workspace-moves";
 import type { ChatCore } from "./core";
 import { assertHere, awaitsReturn } from "./handoff";
+import { dropAntigravitySessions } from "./sessions";
 import { endAnswerAfterMove } from "./start-folder";
 
 /** Where a thread went: its id and the project it's in now. */
@@ -55,10 +56,16 @@ export class ProjectMoves {
       // The agent that asked knows; the thread's other agents hear it next time.
       const active = this.core.active.get(id);
       const caller = active?.input ?? chat.lastInput;
-      const asker = caller ? `${sentAgent(caller)}:main` : undefined;
+      const provider = caller && sentAgent(caller);
+      const antigravity =
+        active?.input && provider === "antigravity" ? active : undefined;
+      const asker = provider
+        ? `${provider}:${antigravity?.input?.parentId ?? "main"}`
+        : undefined;
       const owed = Object.keys(chat.scopeHeard ?? {}).filter(
-        (key) => key !== asker,
+        (key) => antigravity || key !== asker,
       );
+      if (antigravity && asker && !owed.includes(asker)) owed.push(asker);
       if (owed.length) chat.movedIn = { from, to, owed, project: target.name };
       else delete chat.movedIn;
       noteWorkspaceMove(chat, {
@@ -66,8 +73,9 @@ export class ProjectMoves {
         to,
         project: target.name,
         unasked: true,
-        ...(caller ? { by: sentAgent(caller) } : {}),
+        ...(provider ? { by: provider } : {}),
       });
+      dropAntigravitySessions(chat);
       await this.core.storage.save(chat);
       this.core.storage.summariesChanged(old.id);
       if (active) await active.moved?.(to);

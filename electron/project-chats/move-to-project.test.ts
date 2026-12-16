@@ -2,13 +2,14 @@ import {
   root,
   chats,
   projects,
+  restart,
   useProjectChats,
 } from "../../tests/fixtures/project-chats-harness";
 // An agent moves its Scratchpad thread into a project through Relay's tool,
 // the way a real one does: the fake Codex calls move_to_project over the MCP
 // server mid-answer, and its next message starts in the project's folder.
 import { it, expect, vi, beforeEach, afterEach } from "vitest";
-import { mkdir, readFile, realpath } from "node:fs/promises";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { defaultAISettings } from "../../shared/settings";
@@ -120,4 +121,30 @@ it("leaves the thread where it was when the user declines", async () => {
   expect(done.messages[1].body).toContain("didn't move this thread");
   expect(done.projectId).toBe(scratch.id);
   expect(done.workspaceMoves).toBeUndefined();
+});
+
+it("drops Antigravity sessions when moving a thread to another project", async () => {
+  const { hangar, chat } = await scratchAndHangar();
+  const file = join(root, "chats", `${chat.id}.json`);
+  const saved = JSON.parse(await readFile(file, "utf8"));
+  saved.sessions = {
+    antigravity: { thread: "old-main" },
+    codex: { thread: "codex-main" },
+  };
+  saved.replySessions = {
+    reply: {
+      antigravity: { thread: "old-reply" },
+      claude: { thread: "claude-reply" },
+    },
+  };
+  await chats.dispose();
+  await writeFile(file, JSON.stringify(saved));
+  restart();
+
+  await chats.projectMoves.move(chat.id, hangar.id);
+  const moved = await chats.get(chat.id);
+  expect(moved.sessions).toEqual({ codex: { thread: "codex-main" } });
+  expect(moved.replySessions?.reply).toEqual({
+    claude: { thread: "claude-reply" },
+  });
 });

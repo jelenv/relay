@@ -19,6 +19,13 @@ export interface FixesHost {
   touch(chat: ProjectChat, messageId: string): Promise<void>;
 }
 
+/** Resuming Antigravity in another folder keeps the old command directory. */
+function dropAntigravitySessions(chat: ProjectChat) {
+  delete chat.sessions?.antigravity;
+  for (const sessions of Object.values(chat.replySessions ?? {}))
+    delete sessions.antigravity;
+}
+
 export async function followFixes(
   host: FixesHost,
   chat: ProjectChat,
@@ -75,6 +82,7 @@ export async function followFixes(
       selected: true,
     };
     // Its session started in the old folder.
+    dropAntigravitySessions(chat);
     host.close(chat.id);
   }
   await host.touch(chat, state.request);

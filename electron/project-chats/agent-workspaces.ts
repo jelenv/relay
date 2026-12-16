@@ -74,7 +74,12 @@ export class AgentWorkspaces {
         return;
       if (worktrees.length) chat.agentWorktrees = worktrees;
       else delete chat.agentWorktrees;
-      followAgentWorkspace(chat, active);
+      if (
+        followAgentWorkspace(chat, active) &&
+        !this.core.active.has(chat.id) &&
+        !this.core.active.hasSide(chat.id)
+      )
+        this.core.sessions.close(chat.id);
       await this.core.storage.save(chat);
     })().catch((error) => {
       this.refreshed.delete(chat.id);

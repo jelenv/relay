@@ -3,6 +3,7 @@ import { basename, join } from "node:path";
 import { worktreeList } from "../git/git";
 import type { AgentProvider } from "../../shared/agents";
 import { noteWorkspaceMove } from "../../shared/workspace-moves";
+import { dropAntigravitySessions } from "./sessions";
 import {
   agentWorktreeKey,
   selectedAgentWorktree,
@@ -147,7 +148,8 @@ export function followAgentWorkspace(
       ? before.path === active.path ||
         agentWorktreeKey(before) === agentWorktreeKey(active)
       : before === active;
-  if (same) return;
+  if (same) return false;
+  dropAntigravitySessions(chat);
   noteWorkspaceMove(chat, {
     how: "switched",
     ...(active ? { to: active.path } : {}),
@@ -155,6 +157,7 @@ export function followAgentWorkspace(
     unasked: true,
     ...(by ? { by } : {}),
   });
+  return true;
 }
 
 /** Applies one turn's worktree changes to its thread. */
