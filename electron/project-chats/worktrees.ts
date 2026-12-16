@@ -22,6 +22,7 @@ import {
   worktreeDiff,
   worktreeExists,
 } from "../git/worktrees";
+import { dropAntigravitySessions } from "./sessions";
 import type { ChatCore } from "./core";
 import type { Councils } from "./councils";
 import { awaitsReturn } from "./handoff";
@@ -611,9 +612,8 @@ export class ThreadWorktrees {
   }
 
   /**
-   * Moves a checkout thread into a worktree of its own, taking every
-   * uncommitted edit in the project folder with it. Its agents carry on in
-   * their sessions there, told once where they are now.
+   * Moves a thread and all uncommitted edits into a new worktree.
+   * Each agent hears about the move on its next turn.
    */
   move(id: string) {
     return this.core.control(id, async () => {
@@ -635,7 +635,7 @@ export class ThreadWorktrees {
         to: chat.worktree.path!,
         ...(chat.worktree.branch ? { branch: chat.worktree.branch } : {}),
       });
-      // Live sessions started in the project folder; resumed, they start in the worktree.
+      dropAntigravitySessions(chat);
       this.core.sessions.close(id);
       await this.core.storage.save(chat);
       return chatSummary(chat);

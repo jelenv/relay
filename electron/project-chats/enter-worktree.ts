@@ -19,7 +19,7 @@ import type { ActiveChat } from "./active";
 import { carriedOn } from "./carry-on";
 import type { ChatCore } from "./core";
 import { holdQueueBack } from "./queue";
-import { dropSession } from "./sessions";
+import { dropAntigravitySessions } from "./sessions";
 import { endAnswerAfterMove, queueCarryOn } from "./start-folder";
 import type { WorktreeSetup } from "./worktree-setup";
 import type { ThreadWorktrees } from "./worktrees";
@@ -177,9 +177,6 @@ export class WorktreeEntry {
     antigravity: ActiveChat | undefined,
     interruptedInput: ProjectChat["lastInput"],
   ) {
-    dropSession(chat, "antigravity");
-    for (const parentId of Object.keys(chat.replySessions ?? {}))
-      dropSession(chat, "antigravity", parentId);
     if (antigravity && !this.core.active.hasSide(chat.id))
       this.core.sessions.close(chat.id);
     if (interruptedInput)
@@ -301,6 +298,7 @@ export class WorktreeEntry {
     worktree: ChatWorktree,
     setsUp: "agent" | "relay",
   ) {
+    dropAntigravitySessions(chat);
     const { included: _, ...kept } = worktree;
     chat.worktree = setsUp === "relay" ? worktree : { ...kept, setup: "done" };
     chat.branch = worktree.branch;

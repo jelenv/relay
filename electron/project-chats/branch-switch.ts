@@ -20,6 +20,7 @@ import { projectTasks } from "../terminal/tasks";
 import { threadTerminals } from "../terminal/thread-terminals";
 import { errorMessage } from "../../shared/error-message";
 import { chatSummary } from "./chat-summaries";
+import { dropAntigravitySessions } from "./sessions";
 import type { ChatCore } from "./core";
 import type { Councils } from "./councils";
 import { assertHere, awaitsReturn } from "./handoff";
@@ -178,6 +179,7 @@ export class BranchSwitch {
    */
   private async moved(chat: ProjectChat, root: string, left: Left, to: Left) {
     if (!to.worktree) {
+      dropAntigravitySessions(chat);
       delete chat.worktree;
       delete chat.branch;
       delete chat.commit;
@@ -199,7 +201,6 @@ export class BranchSwitch {
       ...(to.folder !== root ? { to: to.folder } : {}),
       ...(branch ? { branch } : {}),
     });
-    // Live sessions started where it was; resumed, they start where it is now.
     this.core.sessions.close(chat.id);
     await this.core.storage.save(chat);
     if (left.worktree) await this.letGo(chat, left.worktree);

@@ -371,3 +371,61 @@ it("reports a failed ACP start in the worktree and retries there with a new sess
     workspace(folder, "worktree"),
   );
 });
+
+it.each(["Move to worktree", "branch picker"])(
+  "starts a new session when %s changes the working folder",
+  async (action) => {
+    const chat = await thread();
+    await send(chat.id, "inspect the original workspace");
+    const before = await answered(chat.id, 2);
+    if (action === "Move to worktree") {
+      await chats.worktrees.move(chat.id);
+    } else {
+      await existingWorktree();
+      await chats.worktrees.branches.workOn(chat.id, "feature");
+    }
+    const folder = (await chats.get(chat.id)).worktree!.path!;
+    await writeFiles(folder, "worktree");
+    await send(chat.id, "inspect after reconnect");
+    const moved = await answered(chat.id, 4);
+    expect(JSON.parse(moved.messages[3].body)).toEqual(
+      workspace(folder, "worktree"),
+    );
+    expect(moved.sessions?.antigravity?.thread).not.toBe(
+      before.sessions?.antigravity?.thread,
+    );
+  },
+);
+
+it("leaves the agent's worktree session behind when returning to the checkout", async () => {
+  const folder = await existingWorktree();
+  const chat = await thread();
+  await send(chat.id, "start the worktree move");
+  const moved = await answered(chat.id, 4);
+  expect(JSON.parse(moved.messages[3].body)).toEqual(
+    workspace(folder, "worktree"),
+  );
+
+  await chats.worktrees.branches.workOn(chat.id, "main");
+  await send(chat.id, "inspect after reconnect");
+  const back = await answered(chat.id, 6);
+  expect(JSON.parse(back.messages[5].body)).toEqual(
+    workspace(repo, "checkout"),
+  );
+});
+
+it("keeps the session when a branch switch stays in the same folder", async () => {
+  git("branch", "other");
+  const chat = await thread(true);
+  await send(chat.id, "inspect the original workspace");
+  const before = await answered(chat.id, 2);
+  const original = before.sessions?.antigravity?.thread;
+  expect(original).toBeTruthy();
+
+  await chats.worktrees.branches.workOn(chat.id, "other");
+  await send(chat.id, "inspect after reconnect");
+  const after = await answered(chat.id, 4);
+  expect(after.worktree?.path).toBe(before.worktree?.path);
+  expect(after.worktree?.branch).toBe("other");
+  expect(after.sessions?.antigravity?.thread).toBe(original);
+});

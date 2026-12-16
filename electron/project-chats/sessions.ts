@@ -52,6 +52,13 @@ export function dropSession(
   if (sessions) delete sessions[provider];
 }
 
+/** Resuming Antigravity in another folder keeps the old command directory. */
+export function dropAntigravitySessions(chat: ProjectChat) {
+  dropSession(chat, "antigravity");
+  for (const parentId of Object.keys(chat.replySessions ?? {}))
+    dropSession(chat, "antigravity", parentId);
+}
+
 /**
  * The model a hidden turn runs on when the session's last turn was another
  * agent's: Codex's saved question model, the others' defaults.
