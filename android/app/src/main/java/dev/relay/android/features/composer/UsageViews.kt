@@ -48,9 +48,13 @@ import dev.relay.android.features.composer.logic.ResetAttempts
 import dev.relay.android.features.composer.logic.UsageReading
 import dev.relay.android.features.composer.logic.UsageConnection
 import dev.relay.android.features.composer.logic.UsageMeter
+import dev.relay.android.features.composer.logic.UsageCredits
 import dev.relay.android.features.composer.logic.agentName
+import dev.relay.android.features.composer.logic.creditsLabel
+import dev.relay.android.features.composer.logic.creditsReach
 import dev.relay.android.features.composer.logic.formatCost
 import dev.relay.android.features.composer.logic.formatTokens
+import dev.relay.android.features.composer.logic.onCredits
 import dev.relay.android.features.composer.logic.paceGap
 import dev.relay.android.features.composer.logic.planWindowsFor
 import dev.relay.android.features.composer.logic.presentWindow
@@ -154,7 +158,7 @@ fun rememberUsage(remote: Remote, provider: String): UsageState {
 
 private fun meters(usage: ProviderUsage?): List<UsageMeter> {
     val now = System.currentTimeMillis()
-    return usage?.windows?.map { presentWindow(it, now, usage.activeHours) }.orEmpty()
+    return usage?.windows?.map { onCredits(presentWindow(it, now, usage.activeHours), usage.credits) }.orEmpty()
 }
 
 private fun usageLabel(usage: ProviderUsage?): String? {
@@ -339,6 +343,7 @@ internal fun UsageContent(
         usage == null -> Spinner(Modifier.padding(16.dp), color = c.inkSoft)
         else -> Group(label = "Plan limits") { list.forEach { m -> item { MeterTile(m) } } }
     }
+    usage?.credits?.let { credits -> Group(label = "Credits") { item { CreditsTile(credits) } } }
     usage?.resets?.let { resets -> Group(label = "Saved resets") { item { SavedResetsTile(resets, resetAction) } } }
     if (reportsUsage(provider)) Button("Check again", onRefresh, variant = ButtonVariant.Secondary)
 }
@@ -390,5 +395,12 @@ private fun MeterTile(m: UsageMeter) {
         Track(m.leftPercent.toDouble(), paceColor(m.pace, c.strong, c), m.paceLeftPercent)
         val hint = listOfNotNull(paceGap(m), m.limitLabel, m.resetLabel).joinToString(" · ")
         if (hint.isNotEmpty()) Hint(hint)
+    }
+}
+
+@Composable
+private fun CreditsTile(credits: UsageCredits) {
+    UsageTile(creditsLabel(credits), creditsReach(credits).orEmpty()) {
+        Hint("Spent once the limits run out")
     }
 }

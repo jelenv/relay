@@ -292,7 +292,17 @@ public func paceGap(_ meter: UsageMeter) -> String? {
 
 /// The meters for what an agent reported.
 public func usageMeters(_ usage: ProviderUsage?, now: Int64, zone: TimeZone = .current) -> [UsageMeter] {
-    usage?.windows.map { presentWindow($0, now: now, activeHours: usage?.activeHours, zone: zone) } ?? []
+    usage?.windows.map {
+        onCredits(presentWindow($0, now: now, activeHours: usage?.activeHours, zone: zone), usage?.credits)
+    } ?? []
+}
+
+/// A spent window with credits behind it isn't a stop, so no alarm (the desktop's UsageMeters).
+func onCredits(_ meter: UsageMeter, _ credits: UsageCredits?) -> UsageMeter {
+    guard meter.pace == .spent, credits != nil else { return meter }
+    return UsageMeter(
+        kind: meter.kind, label: meter.label, leftPercent: meter.leftPercent, paceLeftPercent: nil, pace: .ok,
+        limitLabel: "On credits", resetLabel: meter.resetLabel, paceEstimated: meter.paceEstimated)
 }
 
 private func kindLabel(_ kind: String) -> String {

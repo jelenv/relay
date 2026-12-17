@@ -307,6 +307,10 @@ fun paceGap(meter: UsageMeter): String? {
 
 private fun grouped(n: Double) = NumberFormat.getIntegerInstance(Locale.US).format(n.roundToLong())
 
+/** A spent window with credits behind it isn't a stop, so no alarm (the desktop's UsageMeters). */
+fun onCredits(meter: UsageMeter, credits: UsageCredits?) =
+    if (meter.pace == "spent" && credits != null) meter.copy(pace = "ok", paceLeftPercent = null, limitLabel = "On credits") else meter
+
 fun creditsLabel(c: UsageCredits) = if (c.unlimited) "Unlimited credits" else "${grouped(c.balance)} credits"
 
 fun creditsReach(c: UsageCredits): String? {

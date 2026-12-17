@@ -357,6 +357,16 @@ struct UsagePage: View {
                 Text("Plan limits")
             }
             .cardRow()
+            if let credits = usage?.credits {
+                Section {
+                    LabeledContent(creditsLabel(credits), value: creditsReach(credits) ?? "")
+                } header: {
+                    Text("Credits")
+                } footer: {
+                    Text("Spent once the limits run out")
+                }
+                .cardRow()
+            }
             if let resets = usage?.resets { SavedResetsSection(resets: resets) }
         }
         .scrollContentBackground(.hidden)

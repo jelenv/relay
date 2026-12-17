@@ -111,6 +111,19 @@ struct UsageTests {
         #expect(creditsReach(UsageCredits(balance: 1, unlimited: false, messages: [3, 8])) == "~3–8 messages")
     }
 
+    @Test func aSpentWindowWithCreditsIsNoAlarm() throws {
+        let hour: Int64 = 60 * 60 * 1000
+        let now: Int64 = 1_000_000_000_000
+        let json = #"{"provider":"codex","windows":[{"kind":"weekly","usedPercent":100,"resetsAt":\#(now + hour),"periodMs":\#(7 * 24 * hour)}]"#
+        let spent = try JSONDecoder().decode(ProviderUsage.self, from: Data((json + "}").utf8))
+        #expect(usageMeters(spent, now: now)[0].pace == .spent)
+        let credited = try JSONDecoder().decode(ProviderUsage.self, from: Data((json + #","credits":{"balance":500,"unlimited":false}}"#).utf8))
+        let meter = usageMeters(credited, now: now)[0]
+        #expect(meter.pace == .ok)
+        #expect(meter.limitLabel == "On credits")
+        #expect(meter.paceLeftPercent == nil)
+    }
+
     @Test func callsAGuessedPaceAnEstimate() {
         let day: Int64 = 24 * 60 * 60 * 1000
         let now: Int64 = 1_000_000_000_000

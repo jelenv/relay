@@ -65,4 +65,16 @@ class FormatsAndUsageTest {
         assertEquals("62,500 credits", creditsLabel(UsageCredits(62_500.0, false)))
         assertEquals("~3–8 messages", creditsReach(UsageCredits(1.0, false, listOf(3.0, 8.0))))
     }
+
+    @Test fun `a spent window with credits is no alarm`() {
+        val hour = 60 * 60 * 1000L
+        val now = 1_000_000_000_000L
+        val spent = presentWindow(UsageWindow("weekly", 100.0, now + hour, 7 * 24 * hour), now)
+        assertEquals("spent", spent.pace)
+        assertSame(spent, onCredits(spent, null))
+        val meter = onCredits(spent, UsageCredits(500.0, false))
+        assertEquals("ok", meter.pace)
+        assertEquals("On credits", meter.limitLabel)
+        assertEquals(null, meter.paceLeftPercent)
+    }
 }
