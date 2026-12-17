@@ -185,9 +185,14 @@ function depthAfter(line: string, i: number, depth: number) {
 /** The commands of a line, without what joins them. */
 export const segments = (line: string) => chain(line).map((link) => link.segment);
 
-/** Words with their quotes taken off. */
+/**
+ * Words with their quotes taken off. Inside double quotes a backslash is read
+ * only as an escape: if it could also be plain text, a quote that never closes
+ * makes the regex try every split of the backslashes, and a few dozen in
+ * Windows paths hang the main process.
+ */
 export function wordsOf(segment: string) {
-  return [...segment.matchAll(/'([^']*)'|"((?:\\.|[^"])*)"|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]!);
+  return [...segment.matchAll(/'([^']*)'|"((?:\\[\s\S]|[^"\\])*)"|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]!);
 }
 
 /** The words that aren't flags, redirections or heredoc marks. */
