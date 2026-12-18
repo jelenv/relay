@@ -267,7 +267,12 @@ it("counts lines through the file diffs preview, which refuses a plain api-versi
   });
 });
 
-it("counts the lines of added and deleted files, naming only the side each exists on", async () => {
+it("counts the lines of every kind of change, naming only the sides each exists on", async () => {
+  const block = (
+    changeType: string,
+    originalLinesCount: number,
+    modifiedLinesCount: number,
+  ) => ({ changeType, originalLinesCount, modifiedLinesCount });
   const { azure, sent } = recording((path) => {
     if (path === "/pullrequests/7/iterations") return { value: [iteration(1)] };
     if (path === "/pullrequests/7/iterations/1/changes")
@@ -279,33 +284,74 @@ it("counts the lines of added and deleted files, naming only the side each exist
             originalPath: "/old.ts",
             item: { path: null },
           },
+          file("/same.ts"),
+          {
+            changeType: "edit, rename",
+            originalPath: "/before.ts",
+            item: { path: "/after.ts" },
+          },
         ],
       };
     if (path === "/filediffs")
       return {
         value: [
+          { path: "/new.ts", lineDiffBlocks: [block("add", 0, 2)] },
+          { originalPath: "/old.ts", lineDiffBlocks: [block("delete", 3, 0)] },
           {
-            path: null,
-            originalPath: "/old.ts",
-            lineDiffBlocks: [
-              {
-                changeType: "delete",
-                originalLinesCount: 3,
-                modifiedLinesCount: 0,
-              },
-            ],
+            path: "/same.ts",
+            originalPath: "/same.ts",
+            lineDiffBlocks: [block("edit", 1, 4)],
+          },
+          {
+            path: "/after.ts",
+            originalPath: "/before.ts",
+            lineDiffBlocks: [block("edit", 5, 6)],
           },
         ],
       };
     return new Response("missing", { status: 404 });
   });
   const { items } = await azure.files(ref, 1);
-  expect(items[1]).toMatchObject({ filename: "old.ts", deletions: 3 });
+  expect(
+    items.map((f) => [f.filename, f.status, f.additions, f.deletions]),
+  ).toEqual([
+    ["new.ts", "added", 2, 0],
+    ["old.ts", "deleted", 0, 3],
+    ["same.ts", "modified", 4, 1],
+    ["after.ts", "renamed", 6, 5],
+  ]);
   const diffs = sent.find((s) => s.path === "/filediffs")!;
   expect(diffs.body!.fileDiffParams).toEqual([
     { path: "/new.ts" },
     { originalPath: "/old.ts" },
+    { path: "/same.ts", originalPath: "/same.ts" },
+    { path: "/after.ts", originalPath: "/before.ts" },
   ]);
+});
+
+it("counts lines ten files at a time, the most Azure takes, and keeps the rest when some fail", async () => {
+  const { azure, sent } = recording((path) => {
+    if (path === "/pullrequests/7/iterations") return { value: [iteration(1)] };
+    if (path === "/pullrequests/7/iterations/1/changes")
+      return {
+        changeEntries: Array.from({ length: 25 }, (_, i) => file(`/${i}.ts`)),
+      };
+    const asked: { path: string }[] = sent.at(-1)!.body!.fileDiffParams;
+    if (asked.length > 10 || asked.some((f) => f.path === "/15.ts"))
+      return new Response("refused", { status: 400 });
+    return {
+      value: asked.map(({ path }) => ({
+        path,
+        lineDiffBlocks: [
+          { changeType: "add", originalLinesCount: 0, modifiedLinesCount: 1 },
+        ],
+      })),
+    };
+  });
+  const { items } = await azure.files(ref, 1);
+  const uncounted = items.flatMap((f, i) => (f.additions ? [] : [i]));
+  expect(items).toHaveLength(25);
+  expect(uncounted).toEqual([10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
 });
 
 it("anchors a comment on removed lines to the merge base after a second push", async () => {
