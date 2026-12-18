@@ -19,6 +19,7 @@ import {
 } from "./evidence";
 import { classifyChanges } from "./classifier";
 import {
+  checkpointFor,
   freshCheckpoint,
   groupId,
   pendingWork,
@@ -240,25 +241,9 @@ export class TriageService {
       throw new Error(
         "The complete file list could not be verified. Refresh the PR and retry.",
       );
-    if (
-      previous &&
-      JSON.stringify(previous.result.files) !== JSON.stringify(files)
-    ) {
-      // Metadata ordering may differ, but the immutable paths/statuses must agree.
-      const identity = (list: ChangedFile[]) =>
-        list
-          .map((f) =>
-            JSON.stringify([f.filename, f.previous_filename, f.status]),
-          )
-          .sort()
-          .join("\n");
-      if (identity(previous.result.files) !== identity(files))
-        throw new Error(
-          "The saved checkpoint's file list does not match this PR. It has been preserved.",
-        );
-    }
-    const checkpoint =
-      previous?.checkpoint ?? freshCheckpoint(files.map((f) => f.filename));
+    const checkpoint = previous
+      ? checkpointFor(previous, files)
+      : freshCheckpoint(files.map((f) => f.filename));
     let protectedPaths = await this.protectedPaths(
       client,
       ref,

@@ -84,3 +84,77 @@ it("resolves saved refs without a server to the account and shares their cache w
     client.clear();
   }
 });
+
+it("lists every changed file when a saved analysis lacks some", async () => {
+  const changed = (filename: string) => ({
+    filename,
+    status: "modified",
+    additions: 1,
+    deletions: 0,
+    changes: 1,
+  });
+  const account: Account = {
+    id: "account",
+    server: "https://git.example.invalid",
+    user: { id: 1, login: "me" },
+    persistent: true,
+  };
+  const ref = {
+    owner: "team",
+    name: "repo",
+    number: 8,
+    server: account.server,
+  };
+  vi.mocked(api.pull).mockResolvedValue({
+    ...ref,
+    head: { sha: "head" },
+    merge_base: "base",
+    state: "open",
+    changed_files: 2,
+  } as never);
+  vi.mocked(api.progress).mockResolvedValue(emptyProgress());
+  vi.mocked(api.files).mockResolvedValue({
+    items: [changed("a.ts"), changed("deleted.ts")],
+    nextPage: null,
+  });
+  vi.mocked(api.triageState).mockResolvedValue({
+    revision: "base:head",
+    status: "complete",
+    result: { files: [changed("a.ts")], groups: [], ordinary: {} },
+  } as never);
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  });
+  const root = createRoot(document.createElement("div"));
+  let review!: ReturnType<typeof usePullReview>;
+  function Probe() {
+    review = usePullReview(
+      usePullSelection(ref, null, false),
+      account,
+      () => {},
+    );
+    return null;
+  }
+  try {
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <Probe />
+        </QueryClientProvider>,
+      ),
+    );
+    await vi.waitFor(async () => {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(review.triage.result).toBeDefined();
+      expect(review.files.all.map((f) => f.filename)).toEqual([
+        "a.ts",
+        "deleted.ts",
+      ]);
+    });
+  } finally {
+    await act(async () => root.unmount());
+    client.clear();
+  }
+});

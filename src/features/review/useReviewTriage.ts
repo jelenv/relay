@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { helperOn } from "../../../shared/settings";
-import { isAnalyzing, notedPaths } from "../../../shared/triage";
+import {
+  isAnalyzing,
+  notedPaths,
+  type TriageResult,
+  type TriageState,
+} from "../../../shared/triage";
 import type { Progress, Pull, PullRef } from "../../../shared/types";
 import { api } from "../../lib/api";
 import { useAISettings } from "../agents/useAISettings";
@@ -9,6 +14,22 @@ import { openGroups } from "./review-order";
 import { usePoll } from "../../lib/poll";
 
 const NO_PATHS: string[] = [];
+
+const resultFor = (state: TriageState | null | undefined, revision: string) =>
+  state?.revision === revision ? state.result : undefined;
+
+/**
+ * The files an analysis lists, when that's all of them: one saved by an older
+ * Relay can lack some the PR changes.
+ */
+function completeFiles(
+  result: TriageResult | undefined,
+  pull: Pull | undefined,
+) {
+  const changed = pull?.changed_files;
+  const missesSome = changed != null && result?.files.length !== changed;
+  return missesSome ? undefined : result?.files;
+}
 
 /**
  * Grouping a PR's files by the change they make together: the analysis,
@@ -46,8 +67,7 @@ export function useReviewTriage(
     (paths: string[]) => setReported({ scope, paths }),
     [scope],
   );
-  const result =
-    triage.data?.revision === revision ? triage.data.result : undefined;
+  const result = resultFor(triage.data, revision);
   const groups = useMemo(
     () =>
       openGroups(
@@ -90,6 +110,7 @@ export function useReviewTriage(
     query: triage,
     /** The analysis of this revision, once there is one. */
     result,
+    listed: completeFiles(result, pull),
     groups,
     busy,
     error,

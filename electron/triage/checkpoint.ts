@@ -13,6 +13,7 @@ import {
   type TriageResult,
   type TriageState,
 } from "../../shared/triage";
+import type { ChangedFile } from "../../shared/types";
 import { filePathSchema } from "../../shared/validation";
 import { responseSchema, failedReason } from "./classifier";
 import { writeFileAtomic } from "../util/atomic-write";
@@ -116,6 +117,29 @@ export const freshCheckpoint = (paths: string[]): Checkpoint => ({
   preservedGroups: [],
   preservedOrdinary: {},
 });
+
+/**
+ * A saved checkpoint to carry on with for the PR's `files`. The revision is
+ * the same, but an older Relay may have missed some of its files, so those
+ * still have to be scanned.
+ */
+export function checkpointFor(
+  { result, checkpoint }: SavedAnalysis,
+  files: ChangedFile[],
+): Checkpoint {
+  // Line counts may differ, but the immutable paths and statuses must agree.
+  const identity = (f: ChangedFile) =>
+    JSON.stringify([f.filename, f.previous_filename, f.status]);
+  const listed = new Set(files.map(identity));
+  if (!result.files.every((f) => listed.has(identity(f))))
+    throw new Error(
+      "The saved checkpoint's file list does not match this PR. It has been preserved.",
+    );
+
+  const saved = new Set(result.files.map((f) => f.filename));
+  const missed = files.map((f) => f.filename).filter((p) => !saved.has(p));
+  return { ...checkpoint, scanPending: [...checkpoint.scanPending, ...missed] };
+}
 
 const analysisFile = (dir: string, key: string) =>
   join(

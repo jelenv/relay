@@ -19,7 +19,7 @@ import type { ReviewTriage } from "./useReviewTriage";
 export function useReviewFiles(
   { selected, restoring, file, setFile, navigation }: PullSelection,
   pull: Pull | undefined,
-  { result, groups, plain }: ReviewTriage,
+  { listed, groups, plain }: ReviewTriage,
   onError: (e: unknown) => void,
 ) {
   const [filter, setFilter] = useState("");
@@ -32,7 +32,7 @@ export function useReviewFiles(
   });
   useEffect(() => {
     if (
-      !result &&
+      !listed &&
       filter &&
       files.hasNextPage &&
       !files.isFetchingNextPage &&
@@ -47,19 +47,19 @@ export function useReviewFiles(
     files.data,
   ]);
   const all = useMemo(
-    () => result?.files ?? files.data?.pages.flatMap((p) => p.items) ?? [],
-    [files.data, result],
+    () => listed ?? files.data?.pages.flatMap((p) => p.items) ?? [],
+    [files.data, listed],
   );
   const order = useMemo(
     () => reviewOrder(all, groups, plain),
     [all, groups, plain],
   );
   useEffect(() => {
-    if (!result && !files.data) return;
+    if (!listed && !files.data) return;
     if (file && all.some((f) => f.filename === file)) return;
     // A restored file may be on a later metadata page. Do not mount/fetch the
     // first diff while finding it, or overwrite its saved selection early.
-    if (file && !result) {
+    if (file && !listed) {
       if (files.isFetching || files.isError) return;
       if (files.hasNextPage) {
         void files.fetchNextPage();
@@ -70,7 +70,7 @@ export function useReviewFiles(
   }, [
     all,
     file,
-    result,
+    listed,
     files.data,
     files.hasNextPage,
     files.isFetching,
@@ -92,7 +92,7 @@ export function useReviewFiles(
     let loaded = order;
     const start = loaded.findIndex((entry) => entry.filename === path) + 1;
     let next = loaded.slice(start).find(unread);
-    let hasMore = !result && files.hasNextPage;
+    let hasMore = !listed && files.hasNextPage;
     try {
       while (!next && hasMore) {
         const page = await files.fetchNextPage({ cancelRefetch: false });

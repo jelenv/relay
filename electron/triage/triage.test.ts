@@ -1002,6 +1002,38 @@ describe("Analysis lifecycle and durable groups", () => {
     expect(await readFile(path, "utf8")).toBe("{interrupted write");
   });
 
+  it("scans the files an older Relay missed when it resumes, and refuses a list that lost some", async () => {
+    const f = await fixture(undefined, { batches: 1 });
+    f.files.push(
+      ...Array.from({ length: 12 }, (_, i) => file(`extra-${i}.ts`)),
+    );
+    await f.service.start(f.client, ref, "key", head, base);
+    const paused = await finish(f);
+    expect(paused.status).toBe("paused");
+
+    f.files.push(file("missed.ts"));
+    f.service = new TriageService(f.store, f.dir, f.classify);
+    await f.service.start(f.client, ref, "key", head, base);
+    const resumed = await finish(f);
+    expect(resumed.status).toBe("complete");
+    expect(resumed.result!.files).toHaveLength(16);
+    const classified = f.classify.mock.calls.flatMap(([c]) =>
+      c.map((x) => x.path),
+    );
+    expect(classified).toContain("missed.ts");
+
+    const other = await fixture(undefined, { batches: 1 });
+    other.files.push(
+      ...Array.from({ length: 12 }, (_, i) => file(`extra-${i}.ts`)),
+    );
+    await other.service.start(other.client, ref, "key", head, base);
+    await finish(other);
+    other.files.pop();
+    other.service = new TriageService(other.store, other.dir, other.classify);
+    await other.service.start(other.client, ref, "key", head, base);
+    expect((await finish(other)).error).toContain("does not match this PR");
+  });
+
   it("gives recovered and newly discovered groups distinct identities", async () => {
     const f = await fixture();
     await f.service.start(f.client, ref, "key", head, base);

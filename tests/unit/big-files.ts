@@ -19,7 +19,7 @@ export const bigFiles: Record<string, number> = {
   "electron/relay-mcp/tools.ts": 547,
   "electron/terminal/tasks.ts": 604,
   "electron/triage/classifier.ts": 579,
-  "electron/triage/service.ts": 561,
+  "electron/triage/service.ts": 546,
   "shared/open-vsx.ts": 536,
   "shared/remote-client.ts": 776,
   "shared/types.ts": 815,

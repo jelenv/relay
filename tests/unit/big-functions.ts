@@ -88,7 +88,7 @@ export const bigFunctions: Record<string, number> = {
   "electron/triage/classifier.ts › classifyChanges": 284,
   "electron/triage/classifier.ts › classifyWithClaude": 106,
   "electron/triage/service.ts › result": 82,
-  "electron/triage/service.ts › run": 273,
+  "electron/triage/service.ts › run": 257,
   "shared/provider-usage.ts › presentWindow": 88,
   "shared/time-attribution.ts › attributeTime": 93,
   "shared/usage.ts › summarizeUsage": 150,
