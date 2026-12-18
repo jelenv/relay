@@ -80,7 +80,12 @@ export interface AzChange {
   changeTrackingId?: number;
   changeType: string;
   originalPath?: string;
-  item?: { path?: string; isFolder?: boolean; gitObjectType?: string };
+  item?: {
+    /** Null for a deletion in a PR iteration's changes; `originalPath` has it. */
+    path?: string | null;
+    isFolder?: boolean;
+    gitObjectType?: string;
+  };
 }
 
 export interface AzLineBlock {
@@ -268,7 +273,7 @@ export const waitsOn = (pr: AzPull, me: string) =>
 
 /** A changed file as Gitea lists one, its line counts filled in later. */
 export function asChangedFile(change: AzChange): ChangedFile | null {
-  const path = change.item?.path;
+  const path = change.item?.path ?? change.originalPath;
   if (!path || change.item?.isFolder || change.item?.gitObjectType === "tree")
     return null;
   const type = change.changeType.toLowerCase();

@@ -452,6 +452,13 @@ describe("changed files", () => {
     ).toMatchObject({ status: "deleted" });
     expect(
       asChangedFile({
+        changeType: "delete",
+        originalPath: "/src/gone.ts",
+        item: { path: null },
+      }),
+    ).toMatchObject({ filename: "src/gone.ts", status: "deleted" });
+    expect(
+      asChangedFile({
         changeType: "edit, rename",
         originalPath: "/src/old.ts",
         item: { path: "/src/new.ts" },
