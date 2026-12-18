@@ -508,21 +508,30 @@ export class AzureDevOps implements PullHost {
       const batch = files.slice(i, i + 50);
       try {
         const { data } = await this.request<{
-          value: { path: string; lineDiffBlocks?: AzLineBlock[] }[];
+          value: {
+            path: string | null;
+            originalPath?: string;
+            lineDiffBlocks?: AzLineBlock[];
+          }[];
         }>(`${this.repoPath(r)}/filediffs?${FILE_DIFFS_VERSION}`, {
           method: "POST",
           signal,
           body: {
             baseVersionCommit: sha(at.commonRefCommit),
             targetVersionCommit: sha(at.sourceRefCommit),
+            // Azure fails the whole batch when a file names a side it lacks,
+            // so an added file sends no originalPath and a deleted one no path.
             fileDiffParams: batch.map((f) => ({
-              path: azurePath(f.filename),
-              originalPath: azurePath(f.previous_filename ?? f.filename),
+              ...(f.status !== "deleted" && { path: azurePath(f.filename) }),
+              ...(f.status !== "added" && {
+                originalPath: azurePath(f.previous_filename ?? f.filename),
+              }),
             })),
           },
         });
         for (const diff of data.value) {
-          const file = batch.find((f) => azurePath(f.filename) === diff.path);
+          const path = diff.path ?? diff.originalPath;
+          const file = batch.find((f) => azurePath(f.filename) === path);
           if (file) Object.assign(file, lineCounts(diff.lineDiffBlocks ?? []));
         }
       } catch (e) {

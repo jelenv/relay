@@ -267,6 +267,47 @@ it("counts lines through the file diffs preview, which refuses a plain api-versi
   });
 });
 
+it("counts the lines of added and deleted files, naming only the side each exists on", async () => {
+  const { azure, sent } = recording((path) => {
+    if (path === "/pullrequests/7/iterations") return { value: [iteration(1)] };
+    if (path === "/pullrequests/7/iterations/1/changes")
+      return {
+        changeEntries: [
+          { changeType: "add", item: { path: "/new.ts" } },
+          {
+            changeType: "delete",
+            originalPath: "/old.ts",
+            item: { path: null },
+          },
+        ],
+      };
+    if (path === "/filediffs")
+      return {
+        value: [
+          {
+            path: null,
+            originalPath: "/old.ts",
+            lineDiffBlocks: [
+              {
+                changeType: "delete",
+                originalLinesCount: 3,
+                modifiedLinesCount: 0,
+              },
+            ],
+          },
+        ],
+      };
+    return new Response("missing", { status: 404 });
+  });
+  const { items } = await azure.files(ref, 1);
+  expect(items[1]).toMatchObject({ filename: "old.ts", deletions: 3 });
+  const diffs = sent.find((s) => s.path === "/filediffs")!;
+  expect(diffs.body!.fileDiffParams).toEqual([
+    { path: "/new.ts" },
+    { originalPath: "/old.ts" },
+  ]);
+});
+
 it("anchors a comment on removed lines to the merge base after a second push", async () => {
   const { azure, sent } = recording((path, method) => {
     if (path === "/pullrequests/7") return pr;
