@@ -14,7 +14,7 @@ export const bigFiles: Record<string, number> = {
   "electron/project-chats/worktrees.ts": 728,
   "electron/projects/project-icon.ts": 562,
   "electron/projects/projects.ts": 654,
-  "electron/pull-requests/azure-devops/client.ts": 907,
+  "electron/pull-requests/azure-devops/client.ts": 868,
   "electron/pull-requests/github.ts": 685,
   "electron/relay-mcp/tools.ts": 547,
   "electron/terminal/tasks.ts": 604,
